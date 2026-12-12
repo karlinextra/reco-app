@@ -114,3 +114,20 @@ captured frames, so it is exact and stops during pause.
 - Input preset is `Unprocessed` (no AGC / noise suppression), falling back to
   the default preset on devices that reject it. Performance mode is `None`:
   a recorder wants large, stable buffers rather than low latency.
+
+## Offline processing
+
+Editing happens after the fact and in Dart, not in the native core:
+`take_processor.dart` reads the take's WAV file(s) in 32k-frame chunks, applies
+crop, raised-cosine fades and a peak normalisation gain, and writes new files
+with the same 68-byte header the native writer produces. It runs in a
+background isolate (`Isolate.run`) so the UI stays responsive.
+
+Edits are non-destructive at the take level: the result is a new take folder,
+the source is never opened for writing. Normalisation measures the peak over
+the kept region across *all* files of the take and applies one gain to all of
+them, so the balance between the mono files of a split take is preserved.
+
+Doing this in Dart keeps it unit-testable without a device. If processing
+grows real-time needs (live preview of effects, the tape effect), that part
+moves into the native core behind new `reco_*` functions.

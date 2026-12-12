@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'take.dart';
+import 'take_processor.dart';
 
 /// Stores each take in its own folder under `Recordings/` in the app's
 /// external files directory.
@@ -118,6 +120,48 @@ class TakeRepository extends ChangeNotifier {
     _takes = _takes.where((t) => t.dir != take.dir).toList();
     notifyListeners();
   }
+
+  /// Renders an edited copy of [source] as a new take; [source] is untouched.
+  /// The heavy lifting runs in a background isolate.
+  Future<Take> createProcessed(Take source, ProcessParams params) async {
+    final baseName = await nextBaseName();
+    final dir = dirFor(baseName);
+    await Directory(dir).create(recursive: true);
+    final files = source.files.length == 1
+        ? ['$baseName.wav']
+        : [
+            for (var i = 1; i <= source.files.length; i++)
+              '${baseName}_ch$i.wav',
+          ];
+    try {
+      final result = await _render(source.filePaths, [
+        for (final f in files) '$dir/$f',
+      ], params);
+      final take = Take(
+        dir: dir,
+        name: '${source.name} (edit)',
+        createdAt: DateTime.now(),
+        sampleRate: source.sampleRate,
+        bitDepth: source.bitDepth,
+        channels: source.channels,
+        frames: result.frames,
+        files: files,
+        peaks: result.peaks,
+      );
+      await add(take);
+      return take;
+    } catch (_) {
+      await discardDir(baseName);
+      rethrow;
+    }
+  }
+
+  // Static so the closure sent to the isolate captures only plain data.
+  static Future<ProcessResult> _render(
+    List<String> src,
+    List<String> dst,
+    ProcessParams params,
+  ) => Isolate.run(() => renderProcessed(src, dst, params));
 
   /// Removes a take folder that ended up with no audio (e.g. a failed start).
   Future<void> discardDir(String baseName) async {

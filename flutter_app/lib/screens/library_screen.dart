@@ -8,6 +8,7 @@ import '../data/take.dart';
 import '../data/take_repository.dart';
 import '../theme.dart';
 import '../widgets/waveform.dart';
+import 'process_screen.dart';
 import 'record_screen.dart' show showNameDialog;
 
 /// List of takes with preview playback, rename, share and delete.
@@ -68,6 +69,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _seek(Take take, double fraction) async {
     if (_loadedDir != take.dir) return;
     await _player.seek(take.duration * fraction.clamp(0.0, 1.0));
+  }
+
+  Future<void> _edit(Take take) async {
+    await _player.stop();
+    if (!mounted) return;
+    final saved = await Navigator.push<Take>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProcessScreen(take: take, takes: widget.takes),
+      ),
+    );
+    if (saved != null) _toast('Saved ${saved.name}');
   }
 
   Future<void> _rename(Take take) async {
@@ -189,6 +202,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               positionStream: _player.positionStream,
                               onPlay: (file) => _togglePlay(take, file),
                               onSeek: (f) => _seek(take, f),
+                              onEdit: () => _edit(take),
                               onRename: () => _rename(take),
                               onShare: () => _share(take),
                               onDelete: () => _delete(take),
@@ -214,6 +228,7 @@ class _TakeCard extends StatelessWidget {
     required this.positionStream,
     required this.onPlay,
     required this.onSeek,
+    required this.onEdit,
     required this.onRename,
     required this.onShare,
     required this.onDelete,
@@ -226,6 +241,7 @@ class _TakeCard extends StatelessWidget {
   final Stream<Duration> positionStream;
   final void Function(int file) onPlay;
   final ValueChanged<double> onSeek;
+  final VoidCallback onEdit;
   final VoidCallback onRename;
   final VoidCallback onShare;
   final VoidCallback onDelete;
@@ -288,6 +304,7 @@ class _TakeCard extends StatelessWidget {
                 color: RecoColors.panelHi,
                 onSelected: (action) => action(),
                 itemBuilder: (context) => [
+                  PopupMenuItem(value: onEdit, child: const Text('Edit')),
                   PopupMenuItem(value: onRename, child: const Text('Rename')),
                   PopupMenuItem(
                     value: onShare,

@@ -13,8 +13,10 @@ small C++ audio core built with [Oboe](https://github.com/google/oboe).
   app crash: WAV headers are refreshed every two seconds and orphaned takes are
   recovered into the library.
 - Library with waveform, preview playback, rename, share and delete.
+- Process screen: crop, fade in / out and normalise a take; the result is saved
+  as a new take and the original is kept.
 
-Processing (crop, fades, normalise, tape effect) is not built yet — see
+The tape effect, EQ and export to compressed formats are not built yet — see
 [`TODO.md`](TODO.md).
 
 ## Build

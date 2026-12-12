@@ -12,6 +12,7 @@
 - [x] Foreground service so recording continues with the screen off
 - [x] Library: waveform, preview playback with seek, rename, share, delete
 - [x] Settings: sample rate, bit depth, file layout (persisted)
+- [x] Process screen: crop, fade in/out, normalise to -1 dBFS, saved as a new take (original kept)
 - [x] Unit / widget tests on a fake engine, CI workflow
 
 ## Next — needs real hardware
@@ -23,7 +24,7 @@
 ## Next — product
 
 - [ ] Final application ID, app icon, release signing
-- [ ] Process screen: crop, fade in/out, normalise (non-destructive, render on export)
+- [ ] Process: preview with fades and normalisation applied, zoom on the waveform, progress for long takes
 - [ ] Tape effect with 2–3 presets (spec §15)
 - [ ] Export to FLAC and AAC (MediaCodec)
 - [ ] Markers during recording
