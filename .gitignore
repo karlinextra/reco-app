@@ -1,0 +1,18 @@
+# Native build output
+native_audio/build*/
+**/.cxx/
+
+# Prebuilt native libraries (rebuilt from native_audio/)
+flutter_app/android/app/src/main/jniLibs/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json
