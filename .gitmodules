@@ -1,3 +1,0 @@
-[submodule "native_audio/JUCE"]
-	path = native_audio/JUCE
-	url = https://github.com/juce-framework/JUCE.git

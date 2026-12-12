@@ -1,109 +1,43 @@
-# TODO — Roadmap & Feature Checklist
+# Status and roadmap
 
-## Sprint 1: Core Multi-Channel Recorder MVP
+## Done
 
-### UI (Flutter)
+- [x] Native audio core on Oboe, compiled by Gradle (replaces the JUCE prototype)
+- [x] Input device list and selection (built-in, USB, wired, Bluetooth), hot-plug handling
+- [x] Multichannel capture, per-channel gain / mute / solo
+- [x] Segmented per-channel meters with peak hold and clip, master meter, live waveform
+- [x] Record / pause / resume / stop with a frame-accurate timer
+- [x] WAV writer: 16 / 24-bit PCM, 32-bit float; single file or mono per channel
+- [x] Crash-safe takes (periodic header refresh, recovery of orphaned takes)
+- [x] Foreground service so recording continues with the screen off
+- [x] Library: waveform, preview playback with seek, rename, share, delete
+- [x] Settings: sample rate, bit depth, file layout (persisted)
+- [x] Unit / widget tests on a fake engine, CI workflow
 
-- [x] Рефакторинг UI под новый стиль (черный фон, белый текст, мастер-блок, красные акценты, современный/ретро стиль)
-- [x] Главный мастер-блок: название файла, таймер, кнопки управления записью, мастер-уровни (отдельно от дорожек, красный акцент)
-- [x] Разделение мастер-уровней и дорожек (master section vs tracks)
-- [x] Переработка дорожек: mute/solo/gain, современный стиль, крупные элементы, pixel/retro details
-- [x] Экран записи: отображение каналов (по количеству входов), VU-метры для каждого канала, индикатор клиппинга
-- [x] Кнопки управления: Record, Pause, Stop, таймер записи
-- [x] Список входов: название, mute/solo, gain trim для каждого канала
-- [x] Мини-просмотр waveform в реальном времени
-- [x] Экран настроек: выбор устройства ввода, sample rate, bit depth
+## Next — needs real hardware
 
-### Аудио (JUCE C++)
+- [ ] Test on a physical phone: long take (1 h), screen off, incoming call, low storage
+- [ ] Test USB interfaces (Soundcraft, Focusrite Scarlett, Zoom): channel counts, 96 kHz, hot-unplug mid-take
+- [ ] Measure dropouts at 8 ch / 96 kHz / 24-bit; tune ring buffer and writer interval
 
-- [x] Инициализация JUCE с поддержкой USB Audio и встроенных микрофонов (базовая инициализация, требуется тестирование USB на устройствах)
-- [x] Получение списка устройств и входных каналов
-- [x] Переключение активных входов, управление mute/solo/gain
-- [x] Реализация многоканальной записи (каждый канал — отдельный файл/дорожка)
-- [x] Передача уровней сигнала (VU) и клиппинга в Flutter через FFI (по каждому каналу)
-- [x] Старт/стоп/пауза записи с буферизацией и защитой от потери данных
-- [ ] Сохранение файлов с максимальным битрейтом/разрядом (best bit depth/format)
+## Next — product
 
-### Интеграция
+- [ ] Final application ID, app icon, release signing
+- [ ] Process screen: crop, fade in/out, normalise (non-destructive, render on export)
+- [ ] Tape effect with 2–3 presets (spec §15)
+- [ ] Export to FLAC and AAC (MediaCodec)
+- [ ] Markers during recording
+- [ ] Input monitoring through headphones (off by default — feedback risk)
+- [ ] Storage: free-space / remaining-time indicator, stop cleanly when full
+- [ ] RF64 for takes over 4 GB
+- [ ] Channel naming and stereo linking
+- [ ] Per-channel waveform overview in the library
 
-- [x] Настроить FFI-интерфейс для управления устройствами, каналами, записью, получения уровней (реализовано для устройств/каналов, остальное — заглушки)
-- [x] Передача состояния записи и уровней в UI (stream/callback)
-- [x] Компиляция и интеграция под Android (и iOS — опционально) — device enumeration/init теперь вызываются только с main thread через MethodChannel/JNI, прямой FFI для этих функций убран
-- [x] Реализован рефакторинг интеграции: вызовы JUCE device enumeration/init перенесены на main thread через MethodChannel/JNI (см. логи и рекомендации)
-- [x] На Android полностью убраны прямые FFI-вызовы для device/channel enumeration/init (getNumInputDevices, getNumInputChannels, getInputLevels, getInputClipping и т.д.) — используется только MethodChannel/JNI, чтобы избежать крашей и ошибок JNI. FFI используется только для низкоуровневых аудиофункций.
-- [x] Проверено: инициализация JUCE device manager происходит строго на main thread и только после полной инициализации Flutter Activity.
-- [ ] Провести стресс-тестирование на Android: быстрое переключение устройств, многократная инициализация, проверка логов на отсутствие JNI-крашей
-- [ ] Проверить обработку ошибок и логирование на Dart и JNI/C++ (см. README.md)
-- [ ] Проверить, что все заглушки (stub-методы) заменены на реальные реализации
-- [ ] Добавить unit/integration тесты для device/channel enumeration и ошибок
-- [ ] Провести ревью и доработку документации по архитектуре и FFI
+## Later
 
-### DevOps & Docs
-
-- [x] Описать инструкции по сборке и запуску (Flutter + native)
-- [x] Настроить GitHub Actions для CI (lint, build, тесты)
-- [ ] Добавить тесты: unit (Dart, C++), интеграционные (device/recording)
-
----
-
-## Sprint 2: Library & Processing
-
-- [~] Экран Library: список записей, предпросмотр waveform (заглушка), реальный скан файлов и метаданных, сортировка/фильтры — реализовано; экспорт/удаление — в работе
-- [ ] Экран Process: timeline, crop, fade in/out, normalize, tape-эффект (минимум 2 пресета)
-- [ ] Экспорт в WAV/FLAC, быстрый экспорт в AAC/MP3 для превью
-- [ ] Undo/redo для обработки
-- [ ] A/B сравнение (dry/effect)
-- [ ] Настройки: папка хранения, дефолтные параметры
-
----
-
-## Sprint 3: Advanced Features
-
-- [ ] Расширенная маршрутизация каналов (matrix)
-- [ ] Дополнительные эффекты: compressor, EQ, reverb
-- [ ] Интеграция с облачными сервисами (Dropbox, Google Drive)
-- [ ] Поддержка кастомных пресетов и пользовательских шаблонов
-- [ ] Accessibility: VoiceOver/TalkBack, крупные тап-таргеты
-
----
-
-## Sprint 4: Testing, Optimization, Release
-
-- [ ] Performance/stress тесты (многоканальная запись, 96k/24bit)
-- [ ] Battery/heat тесты (длительная запись)
-- [ ] UI/UX полировка, анимации, дизайн-система
-- [ ] Финальное тестирование на реальных устройствах (Soundcraft, Focusrite, Zoom, UAC1/UAC2)
-- [ ] Подготовка к релизу: TestFlight/Play Console, документация, отчёты
-
----
-
-## Общие задачи (Backlog)
-
-- [ ] Улучшить документацию по FFI и архитектуре
-- [ ] Добавить примеры для интеграции новых эффектов
-- [ ] Поддержка новых платформ/устройств (по мере необходимости)
-
----
-
-## PROMPT FOR NEXT DEVELOPER
-
-**Android Integration Checklist (разбито на шаги):**
-
-1. Проверь, что все вызовы device/channel enumeration и инициализации (getNumInputDevices, getNumInputChannels, getInputLevels, getInputClipping и т.д.) выполняются только через MethodChannel/JNI с main thread. Прямые FFI-вызовы для этих функций на Android запрещены.
-2. Убедись, что инициализация JUCE device manager происходит строго на main thread и только после полной инициализации Flutter Activity.
-3. Проведи стресс-тестирование на Android:
-   - Быстрое переключение устройств
-   - Многократная инициализация/деинициализация
-   - Проверка логов на отсутствие JNI-крашей и ошибок
-4. Проверь обработку ошибок и логирование на Dart и JNI/C++ (см. раздел в README.md).
-5. Убедись, что все заглушки (stub-методы) заменены на реальные реализации.
-6. Добавь unit/integration тесты для device/channel enumeration и ошибок.
-7. Проведи ревью и доработку документации по архитектуре и FFI (README.md, docs/spec.md).
-
-**Перед началом новых фич:**
-
-- Выполни полный цикл проверки и отладки на всех поддерживаемых платформах (Android, desktop).
-- Убедись, что все тесты проходят, документация актуальна, архитектура прозрачна.
-
-**Вся логика UI и FFI-структуры уже готовы для расширения.**
-Вопросы по архитектуре и FFI — см. docs/spec.md и native_audio/include/native_audio_ffi.h.
+- [ ] Undo / redo and A/B compare in Process
+- [ ] EQ, compressor, high-pass filter
+- [ ] Routing matrix for interfaces with many inputs
+- [ ] Cloud export (Drive, Dropbox)
+- [ ] iOS (needs a second audio backend; the Dart side already targets `AudioEngine`)
+- [ ] Localisation (ru / en), light theme

@@ -1,0 +1,129 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'take.dart';
+
+/// Stores each take in its own folder under `Recordings/` in the app's
+/// external files directory.
+/// That location needs no storage permission and is visible over USB at
+/// `Android/data/PACKAGE/files/Recordings`.
+class TakeRepository extends ChangeNotifier {
+  TakeRepository(this.root);
+
+  static Future<TakeRepository> open() async {
+    Directory? base;
+    try {
+      base = await getExternalStorageDirectory();
+    } catch (_) {
+      // Not available on this platform.
+    }
+    base ??= await getApplicationDocumentsDirectory();
+    final root = Directory('${base.path}/Recordings');
+    await root.create(recursive: true);
+    return TakeRepository(root);
+  }
+
+  final Directory root;
+  List<Take> _takes = [];
+
+  /// Newest first.
+  List<Take> get takes => List.unmodifiable(_takes);
+
+  Future<void> refresh() async {
+    final found = <Take>[];
+    await for (final entry in root.list()) {
+      if (entry is! Directory) continue;
+      final take = await _loadTake(entry);
+      if (take != null) found.add(take);
+    }
+    found.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    _takes = found;
+    notifyListeners();
+  }
+
+  Future<Take?> _loadTake(Directory dir) async {
+    final meta = File('${dir.path}/take.json');
+    try {
+      if (await meta.exists()) {
+        return Take.fromJson(
+          dir.path,
+          jsonDecode(await meta.readAsString()) as Map<String, dynamic>,
+        );
+      }
+      return await _recoverTake(dir);
+    } catch (e) {
+      debugPrint('Skipping unreadable take ${dir.path}: $e');
+      return null;
+    }
+  }
+
+  /// A folder with WAV files but no take.json means the app died mid-take.
+  /// The native core keeps headers fresh, so the audio is still usable.
+  Future<Take?> _recoverTake(Directory dir) async {
+    final wavs = [
+      await for (final f in dir.list())
+        if (f is File && f.path.toLowerCase().endsWith('.wav')) f,
+    ]..sort((a, b) => a.path.compareTo(b.path));
+    if (wavs.isEmpty) return null;
+    final info = await WavInfo.read(wavs.first);
+    if (info == null || info.frames == 0) return null;
+    final take = Take(
+      dir: dir.path,
+      name: '${_baseName(dir.path)} (recovered)',
+      createdAt: (await wavs.first.stat()).modified,
+      sampleRate: info.sampleRate,
+      bitDepth: info.bitDepth,
+      channels: wavs.length > 1 ? wavs.length : info.channels,
+      frames: info.frames,
+      files: [for (final f in wavs) _baseName(f.path)],
+    );
+    await take.save();
+    return take;
+  }
+
+  /// Folder / file base name for the next take, e.g. REC_0007.
+  Future<String> nextBaseName() async {
+    var highest = 0;
+    await for (final entry in root.list()) {
+      final match = RegExp(r'^REC_(\d+)$').firstMatch(_baseName(entry.path));
+      if (match != null) {
+        highest = highest > int.parse(match[1]!)
+            ? highest
+            : int.parse(match[1]!);
+      }
+    }
+    return 'REC_${(highest + 1).toString().padLeft(4, '0')}';
+  }
+
+  String dirFor(String baseName) => '${root.path}/$baseName';
+
+  Future<void> add(Take take) async {
+    await take.save();
+    _takes = [take, ..._takes];
+    notifyListeners();
+  }
+
+  Future<void> rename(Take take, String name) async {
+    take.name = name;
+    await take.save();
+    notifyListeners();
+  }
+
+  Future<void> delete(Take take) async {
+    final dir = Directory(take.dir);
+    if (await dir.exists()) await dir.delete(recursive: true);
+    _takes = _takes.where((t) => t.dir != take.dir).toList();
+    notifyListeners();
+  }
+
+  /// Removes a take folder that ended up with no audio (e.g. a failed start).
+  Future<void> discardDir(String baseName) async {
+    final dir = Directory(dirFor(baseName));
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
+  static String _baseName(String path) => path.split(RegExp(r'[/\\]')).last;
+}

@@ -1,0 +1,42 @@
+// C API wrappers around Engine. See include/reco_audio.h for the contract.
+#include "reco_audio.h"
+
+#include "engine.h"
+
+extern "C" {
+
+int32_t reco_open(int32_t deviceId, int32_t sampleRate, int32_t channelCount) {
+    return Engine::instance().open(deviceId, sampleRate, channelCount);
+}
+
+void reco_close(void) { Engine::instance().close(); }
+
+int32_t reco_get_state(void) { return Engine::instance().state(); }
+int32_t reco_get_channel_count(void) { return Engine::instance().channelCount(); }
+int32_t reco_get_sample_rate(void) { return Engine::instance().sampleRate(); }
+int32_t reco_stream_lost(void) { return Engine::instance().streamLost() ? 1 : 0; }
+
+void reco_set_gain_db(int32_t channel, float gainDb) { Engine::instance().setGainDb(channel, gainDb); }
+void reco_set_mute(int32_t channel, int32_t muted) { Engine::instance().setMute(channel, muted != 0); }
+void reco_set_solo(int32_t channel, int32_t solo) { Engine::instance().setSolo(channel, solo != 0); }
+
+int32_t reco_read_levels(float *peaks, int32_t *clips, int32_t maxChannels) {
+    return Engine::instance().readLevels(peaks, clips, maxChannels);
+}
+
+int32_t reco_start_recording(const char *dir, const char *baseName, int32_t bitDepth,
+                             int32_t fileMode) {
+    if (!dir || !baseName) return -20;
+    return Engine::instance().startRecording(dir, baseName, bitDepth, fileMode);
+}
+
+void reco_pause_recording(void) { Engine::instance().pauseRecording(); }
+void reco_resume_recording(void) { Engine::instance().resumeRecording(); }
+void reco_stop_recording(void) { Engine::instance().stopRecording(); }
+
+int64_t reco_get_recorded_frames(void) { return Engine::instance().recordedFrames(); }
+int64_t reco_get_dropped_frames(void) { return Engine::instance().droppedFrames(); }
+
+const char *reco_last_error(void) { return Engine::instance().lastError(); }
+
+}  // extern "C"

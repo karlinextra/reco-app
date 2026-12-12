@@ -1,3 +1,5 @@
+> **Implementation note (Dec 2026).** This is the original product brief. The audio core is now a custom C++ engine on Oboe, not JUCE, and the app targets Android first — see `architecture.md`. Current status is in `../TODO.md`.
+
 Recorder — Полное техническое задание и дизайн‑спецификация
 Кратко: мобильный многодорожечный рекордер под Android/iOS с ностальгической отсылкой к портативным рекордерам (Zoom/Tascam) и современным минималистичным интерфейсом в духе Elektron / Teenage Engineering. Стек: Flutter (UI) + JUCE (аудио на C++), коммуникация через FFI. Цель — профессиональный, лёгкий в использовании инструмент для записи и базовой обработки (crop, normalize, simple EQ, «tape» эмуляция).
 

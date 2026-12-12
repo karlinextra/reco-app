@@ -1,54 +1,20 @@
-# Minimal CMakeLists.txt for native_audio JUCE module
+# Reco native audio core (Android only). Built by Gradle via externalNativeBuild;
+# see flutter_app/android/app/build.gradle.kts. Do not build this by hand.
+cmake_minimum_required(VERSION 3.22.1)
+project(reco_audio LANGUAGES CXX)
 
-cmake_minimum_required(VERSION 3.15)
-project(native_audio)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Ensure all FFI symbols are exported for Android and other platforms
-set(CMAKE_C_VISIBILITY_PRESET default)
-set(CMAKE_CXX_VISIBILITY_PRESET default)
-set(CMAKE_VISIBILITY_INLINES_HIDDEN OFF)
+# Oboe comes from the Gradle dependency com.google.oboe:oboe as a prefab package.
+find_package(oboe REQUIRED CONFIG)
 
-# Add JUCE as a subdirectory (after adding as submodule)
-add_subdirectory(JUCE)
-
-add_library(native_audio_app SHARED
-    src/main.cpp
+add_library(reco_audio SHARED
+    src/reco_audio.cpp
+    src/engine.cpp
+    src/wav_writer.cpp
 )
 
-target_include_directories(native_audio_app
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/modules
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-
-target_link_libraries(native_audio_app
-    PRIVATE
-        juce::juce_audio_devices
-        juce::juce_audio_utils
-        juce::juce_core
-        juce::juce_events
-)
-
-# For Android-specific settings, see JUCE documentation:
-# https://juce.com/discover/stories/juce-android-cmake
-
-# --- [JUCE JNI glue for Android] ---
-if(ANDROID)
-    add_library(juce_jni SHARED
-        JUCE/modules/juce_audio_devices/native/juce_android_JNIHelpers.cpp
-        JUCE/modules/juce_audio_devices/native/juce_android_Midi.cpp
-        JUCE/modules/juce_audio_devices/native/juce_android_Audio.cpp
-        JUCE/modules/juce_core/native/juce_android_JNIHelpers.cpp
-    )
-    target_include_directories(juce_jni PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/modules
-    )
-    target_link_libraries(juce_jni
-        PRIVATE
-            juce::juce_audio_devices
-            juce::juce_audio_utils
-            juce::juce_core
-            juce::juce_events
-    )
-    set_target_properties(juce_jni PROPERTIES OUTPUT_NAME "juce_jni")
-endif()
+target_include_directories(reco_audio PRIVATE include src)
+target_compile_options(reco_audio PRIVATE -Wall -Wextra -O2)
+target_link_libraries(reco_audio PRIVATE oboe::oboe log)
