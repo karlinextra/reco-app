@@ -2,6 +2,7 @@
 #include "reco_audio.h"
 
 #include "engine.h"
+#include "player.h"
 
 extern "C" {
 
@@ -38,5 +39,26 @@ int64_t reco_get_recorded_frames(void) { return Engine::instance().recordedFrame
 int64_t reco_get_dropped_frames(void) { return Engine::instance().droppedFrames(); }
 
 const char *reco_last_error(void) { return Engine::instance().lastError(); }
+
+int32_t reco_player_load(const char *path) {
+    if (!path) return -20;
+    return Player::instance().load(path);
+}
+void reco_player_unload(void) { Player::instance().unload(); }
+void reco_player_set_playing(int32_t playing) { Player::instance().setPlaying(playing != 0); }
+int32_t reco_player_is_playing(void) { return Player::instance().playing() ? 1 : 0; }
+void reco_player_seek(double frame) { Player::instance().seek(frame); }
+void reco_player_scratch(int32_t held, double targetFrame) {
+    Player::instance().scratch(held != 0, targetFrame);
+}
+double reco_player_get_position(void) { return Player::instance().position(); }
+int64_t reco_player_get_length(void) { return Player::instance().length(); }
+int32_t reco_player_get_sample_rate(void) { return Player::instance().sampleRate(); }
+int32_t reco_player_start_capture(const char *path, int32_t bitDepth) {
+    if (!path) return -20;
+    return Player::instance().startCapture(path, bitDepth);
+}
+int64_t reco_player_stop_capture(void) { return Player::instance().stopCapture(); }
+const char *reco_player_last_error(void) { return Player::instance().lastError(); }
 
 }  // extern "C"

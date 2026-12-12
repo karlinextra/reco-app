@@ -12,6 +12,7 @@ find_package(oboe REQUIRED CONFIG)
 add_library(reco_audio SHARED
     src/reco_audio.cpp
     src/engine.cpp
+    src/player.cpp
     src/wav_writer.cpp
 )
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_app/audio/fake_sample_player.dart';
 import 'package:flutter_app/app.dart';
 import 'package:flutter_app/audio/audio_engine.dart';
 import 'package:flutter_app/audio/fake_audio_engine.dart';
@@ -109,16 +110,18 @@ void main() {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 2.625;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(RecoApp(controller: controller, takes: takes));
+    await tester.pumpWidget(
+      RecoApp(controller: controller, takes: takes, player: FakeSamplePlayer()),
+    );
     await tester.pump();
 
-    expect(find.text('READY'), findsOneWidget);
+    expect(find.text('Ready'), findsOneWidget);
     expect(find.text('REC_0001'), findsOneWidget);
     expect(find.text('L'), findsOneWidget);
     expect(find.text('R'), findsOneWidget);
-    expect(find.bySemanticsLabel('Record'), findsOneWidget);
+    expect(find.bySemanticsLabel('Start recording'), findsOneWidget);
 
-    await tester.tap(find.text('LIBRARY'));
+    await tester.tap(find.text('Library'));
     await tester.pump();
     expect(find.textContaining('No takes yet'), findsOneWidget);
 

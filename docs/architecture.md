@@ -146,12 +146,33 @@ normalise off it is only turned down if it would otherwise clip. The wobble is
 a function of the frame position, so all channels and all files of a split
 take drift together; the hiss is seeded per file and independent per channel.
 
-### Preview
+### Sample player, playhead and scratch
 
-The Process screen auditions exactly what saving would write: PREVIEW runs the
-same `renderProcessed` into `<cache>/reco_preview/` and plays that file. The
-render is reused until a setting changes (any change also stops playback) and
-the folder is deleted when the screen closes. The preview folder lives in the
-app cache on purpose — inside `Recordings/` it would be picked up as a crashed
-take and "recovered". Cost: the whole selection is rendered before the first
-sound, so a long selection means a wait.
+The editor does not use `just_audio` (the Library still does). Its transport
+is `Player` in `native_audio/src/player.cpp`, reached through the
+`reco_player_*` functions and the Dart `SamplePlayer` interface
+(`NativeSamplePlayer` / `FakeSamplePlayer`).
+
+- **What it plays.** Pressing play renders the selection with the current
+  settings (`renderProcessed`, same as saving) into the app cache and loads
+  that file. So play is always "what you will get", and any change to a
+  setting unloads it. The working folder is in the cache on purpose: inside
+  `Recordings/` it would be picked up as a crashed take and "recovered".
+- **How it plays.** The file is `mmap`ed and decoded sample by sample in the
+  output callback, so length is not limited by RAM. The callback runs a small
+  turntable model: a position and a speed. With the motor on, speed glides to
+  1; off, to 0. While a finger holds the jog, the position chases the
+  finger's target instead (4-point Hermite interpolation, any speed, both
+  directions). On release the motor takes over again.
+- **The jog.** `JogWheel` reports finger movement as angles; the screen turns
+  them into a target frame (one turn = 1.8 s, a 33⅓ rpm record) and calls
+  `scratch(held, targetFrame)`. The screen polls `position` at ~30 Hz to draw
+  the playhead on the waveform and to rotate the platter.
+- **Recording a scratch.** `startCapture` taps the player's own output into a
+  ring buffer and a writer thread (the same pattern as the recorder). On stop
+  `TakeRepository.importCapture` files the result as a new take, which opens
+  in the editor; the source take is untouched.
+
+Limits: mono or stereo files only; a split take is auditioned and scratched
+through its first channel; the mapped file can page-fault on the audio thread
+(not observed in practice, the file was just written and is in the page cache).

@@ -176,6 +176,41 @@ class TakeRepository extends ChangeNotifier {
     return out.first;
   }
 
+  /// Turns a WAV captured by the sample player (a scratch performance on
+  /// [source]) into a new take. The capture file itself is left where it is.
+  Future<Take> importCapture(Take source, String wavPath) async {
+    final baseName = await nextBaseName();
+    final dir = dirFor(baseName);
+    await Directory(dir).create(recursive: true);
+    final file = '$baseName.wav';
+    try {
+      final info = await WavInfo.read(File(wavPath));
+      if (info == null) throw FormatException('Not a Reco WAV file: $wavPath');
+      // A plain copy pass through the renderer also yields the peaks.
+      final result = await _render(
+        [wavPath],
+        ['$dir/$file'],
+        ProcessParams(startFrame: 0, endFrame: info.frames),
+      );
+      final take = Take(
+        dir: dir,
+        name: '${source.name} (scratch)',
+        createdAt: DateTime.now(),
+        sampleRate: info.sampleRate,
+        bitDepth: info.bitDepth,
+        channels: info.channels,
+        frames: result.frames,
+        files: [file],
+        peaks: result.peaks,
+      );
+      await add(take);
+      return take;
+    } catch (_) {
+      await discardDir(baseName);
+      rethrow;
+    }
+  }
+
   // Static so the closure sent to the isolate captures only plain data.
   static Future<ProcessResult> _render(
     List<String> src,

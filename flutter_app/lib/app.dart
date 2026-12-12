@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'audio/sample_player.dart';
 import 'data/take_repository.dart';
 import 'screens/library_screen.dart';
 import 'screens/record_screen.dart';
@@ -8,24 +9,35 @@ import 'state/recorder_controller.dart';
 import 'theme.dart';
 
 class RecoApp extends StatelessWidget {
-  const RecoApp({super.key, required this.controller, required this.takes});
+  const RecoApp({
+    super.key,
+    required this.controller,
+    required this.takes,
+    required this.player,
+  });
 
   final RecorderController controller;
   final TakeRepository takes;
+  final SamplePlayer player;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Reco',
     debugShowCheckedModeBanner: false,
     theme: buildRecoTheme(),
-    home: _Shell(controller: controller, takes: takes),
+    home: _Shell(controller: controller, takes: takes, player: player),
   );
 }
 
 class _Shell extends StatefulWidget {
-  const _Shell({required this.controller, required this.takes});
+  const _Shell({
+    required this.controller,
+    required this.takes,
+    required this.player,
+  });
   final RecorderController controller;
   final TakeRepository takes;
+  final SamplePlayer player;
 
   @override
   State<_Shell> createState() => _ShellState();
@@ -35,9 +47,9 @@ class _ShellState extends State<_Shell> {
   int _tab = 0;
 
   static const _tabs = [
-    (Icons.fiber_manual_record, 'RECORD'),
-    (Icons.graphic_eq, 'LIBRARY'),
-    (Icons.tune, 'SETTINGS'),
+    (Icons.fiber_manual_record, 'Record'),
+    (Icons.graphic_eq, 'Library'),
+    (Icons.tune, 'Settings'),
   ];
 
   @override
@@ -48,7 +60,7 @@ class _ShellState extends State<_Shell> {
         index: _tab,
         children: [
           RecordScreen(controller: widget.controller),
-          LibraryScreen(takes: widget.takes),
+          LibraryScreen(takes: widget.takes, player: widget.player),
           SettingsScreen(controller: widget.controller, takes: widget.takes),
         ],
       ),
@@ -86,7 +98,7 @@ class _ShellState extends State<_Shell> {
                             ExcludeSemantics(
                               child: Text(
                                 _tabs[i].$2,
-                                style: monoLabel.copyWith(
+                                style: RecoText.label.copyWith(
                                   color: _tab == i
                                       ? RecoColors.white
                                       : RecoColors.grey,

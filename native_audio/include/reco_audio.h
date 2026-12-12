@@ -70,6 +70,39 @@ RECO_EXPORT int64_t reco_get_dropped_frames(void);
 // Human readable description of the last failure. Valid until the next call.
 RECO_EXPORT const char *reco_last_error(void);
 
+// ---------------------------------------------------------------------------
+// Sample player (the editor's transport and jog). Independent of the input
+// stream above. Plays one WAV file written by this app (mono or stereo).
+
+// Loads `path` and opens the output stream, paused at frame 0.
+// Returns 0 on success, negative on failure (see reco_player_last_error()).
+RECO_EXPORT int32_t reco_player_load(const char *path);
+RECO_EXPORT void reco_player_unload(void);
+
+// Motor on / off. The platter has mass: speed ramps over ~0.1 s. Playback
+// stops by itself at the end of the file.
+RECO_EXPORT void reco_player_set_playing(int32_t playing);
+RECO_EXPORT int32_t reco_player_is_playing(void);
+RECO_EXPORT void reco_player_seek(double frame);
+
+// held = 1: a finger is on the platter; the audio follows `targetFrame`
+// (fractional, may move backwards) and stands still when it does.
+// held = 0: the finger left; the motor takes over again.
+RECO_EXPORT void reco_player_scratch(int32_t held, double targetFrame);
+
+// Current position in frames, and the file's length and sample rate.
+RECO_EXPORT double reco_player_get_position(void);
+RECO_EXPORT int64_t reco_player_get_length(void);
+RECO_EXPORT int32_t reco_player_get_sample_rate(void);
+
+// Records everything the player outputs (silence included) into a WAV at
+// `path`, with the loaded file's rate and channel count. bitDepth: 16/24/32.
+RECO_EXPORT int32_t reco_player_start_capture(const char *path, int32_t bitDepth);
+// Finalises the file and returns the number of frames written.
+RECO_EXPORT int64_t reco_player_stop_capture(void);
+
+RECO_EXPORT const char *reco_player_last_error(void);
+
 #ifdef __cplusplus
 }
 #endif

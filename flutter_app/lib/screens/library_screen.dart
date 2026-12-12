@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../audio/sample_player.dart';
 import '../data/take.dart';
 import '../data/take_repository.dart';
 import '../theme.dart';
@@ -13,9 +14,10 @@ import 'record_screen.dart' show showNameDialog;
 
 /// List of takes with preview playback, rename, share and delete.
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key, required this.takes});
+  const LibraryScreen({super.key, required this.takes, required this.player});
 
   final TakeRepository takes;
+  final SamplePlayer player;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -74,13 +76,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _edit(Take take) async {
     await _player.stop();
     if (!mounted) return;
-    final saved = await Navigator.push<Take>(
+    // The editor announces what it saved itself.
+    await Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (_) => ProcessScreen(take: take, takes: widget.takes),
+        builder: (_) => ProcessScreen(
+          take: take,
+          takes: widget.takes,
+          player: widget.player,
+        ),
       ),
     );
-    if (saved != null) _toast('Saved ${saved.name}');
   }
 
   Future<void> _rename(Take take) async {
@@ -157,22 +163,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                padding: const EdgeInsets.fromLTRB(
+                  RecoSpace.l,
+                  RecoSpace.l,
+                  RecoSpace.l,
+                  RecoSpace.m,
+                ),
                 child: Row(
                   children: [
-                    const Text(
-                      'LIBRARY',
-                      style: TextStyle(
-                        fontFamily: monoFont,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 4,
-                      ),
-                    ),
+                    const Text('Library', style: RecoText.title),
                     const Spacer(),
                     Text(
-                      takes.length == 1 ? '1 TAKE' : '${takes.length} TAKES',
-                      style: monoLabel,
+                      takes.length == 1 ? '1 take' : '${takes.length} takes',
+                      style: RecoText.label,
                     ),
                   ],
                 ),
@@ -189,7 +192,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : RefreshIndicator(
                         onRefresh: widget.takes.refresh,
                         child: ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                          padding: const EdgeInsets.fromLTRB(
+                            RecoSpace.l,
+                            0,
+                            RecoSpace.l,
+                            RecoSpace.l,
+                          ),
                           itemCount: takes.length,
                           itemBuilder: (context, i) {
                             final take = takes[i];
@@ -255,8 +263,13 @@ class _TakeCard extends StatelessWidget {
     final total = take.duration.inMilliseconds;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(8, 4, 0, 8),
+      margin: const EdgeInsets.only(bottom: RecoSpace.m),
+      padding: const EdgeInsets.fromLTRB(
+        RecoSpace.xs,
+        RecoSpace.xs,
+        0,
+        RecoSpace.m,
+      ),
       decoration: BoxDecoration(
         color: RecoColors.panel,
         border: Border.all(color: loaded ? RecoColors.red : RecoColors.line),
@@ -280,28 +293,21 @@ class _TakeCard extends StatelessWidget {
                     Text(
                       take.name,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: monoFont,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                      ),
+                      style: RecoText.name,
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${formatDuration(take.duration)}  ·  ${take.formatLabel}'
-                          .toUpperCase(),
-                      style: monoLabel,
+                      '${formatDuration(take.duration)} · ${take.formatLabel}',
+
+                      style: RecoText.value,
                     ),
-                    Text(
-                      date,
-                      style: monoLabel.copyWith(fontWeight: FontWeight.w400),
-                    ),
+                    Text(date, style: RecoText.value),
                   ],
                 ),
               ),
               PopupMenuButton<VoidCallback>(
                 icon: const Icon(Icons.more_vert, color: RecoColors.grey),
-                color: RecoColors.panelHi,
+
                 onSelected: (action) => action(),
                 itemBuilder: (context) => [
                   PopupMenuItem(value: onEdit, child: const Text('Edit')),
@@ -317,14 +323,20 @@ class _TakeCard extends StatelessWidget {
           ),
           if (take.droppedFrames > 0)
             Padding(
-              padding: const EdgeInsets.only(left: 8, bottom: 4),
+              padding: const EdgeInsets.only(
+                left: RecoSpace.m,
+                bottom: RecoSpace.xs,
+              ),
               child: Text(
-                'DROPOUTS DURING RECORDING',
-                style: monoLabel.copyWith(color: RecoColors.warm),
+                'Dropouts during recording',
+                style: RecoText.label.copyWith(color: RecoColors.warm),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.only(left: 4, right: 8),
+            padding: const EdgeInsets.only(
+              left: RecoSpace.m,
+              right: RecoSpace.l,
+            ),
             child: SizedBox(
               height: 44,
               child: LayoutBuilder(
@@ -352,7 +364,10 @@ class _TakeCard extends StatelessWidget {
           // Split takes: one mono file per channel, pick which one to audition.
           if (take.files.length > 1)
             Padding(
-              padding: const EdgeInsets.only(left: 4, top: 6),
+              padding: const EdgeInsets.only(
+                left: RecoSpace.m,
+                top: RecoSpace.s,
+              ),
               child: Wrap(
                 spacing: 4,
                 children: [
@@ -371,7 +386,9 @@ class _TakeCard extends StatelessWidget {
                         ),
                         child: Text(
                           '${i + 1}',
-                          style: monoLabel.copyWith(color: RecoColors.white),
+                          style: RecoText.value.copyWith(
+                            color: RecoColors.white,
+                          ),
                         ),
                       ),
                     ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Palette from docs/spec.md §7: graphite, white, one red accent, warm amber.
+/// Blue is reserved for solo, amber for warnings and the tape section.
 abstract final class RecoColors {
   static const bg = Color(0xFF0B0E12);
   static const panel = Color(0xFF141A23);
@@ -8,21 +9,82 @@ abstract final class RecoColors {
   static const line = Color(0xFF2A3442);
   static const red = Color(0xFFFF4D4F);
   static const warm = Color(0xFFFFB86B);
+  static const blue = Color(0xFF4DA3FF);
   static const grey = Color(0xFFA8B3C0);
   static const white = Color(0xFFF2F5F8);
 }
 
-/// System monospace; gives timers and labels the hardware-recorder look
-/// without bundling a font.
+/// System monospace. Used for numbers only (timers, levels, positions), so
+/// digits do not jump around while they change.
 const monoFont = 'monospace';
 
-const monoLabel = TextStyle(
-  fontFamily: monoFont,
-  fontSize: 11,
-  letterSpacing: 1.2,
-  fontWeight: FontWeight.w700,
-  color: RecoColors.grey,
-);
+/// Type scale. Words are set in the system sans in sentence case; capitals
+/// are kept for the wordmark and single-letter keys. Numbers use [value].
+abstract final class RecoText {
+  /// Screen titles.
+  static const title = TextStyle(
+    fontSize: 22,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.2,
+    color: RecoColors.white,
+  );
+
+  /// Names of things: a take, a channel.
+  static const name = TextStyle(
+    fontSize: 16,
+    height: 1.25,
+    fontWeight: FontWeight.w600,
+    color: RecoColors.white,
+  );
+
+  /// Captions above or beside a control.
+  static const label = TextStyle(
+    fontSize: 12,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0.2,
+    color: RecoColors.grey,
+  );
+
+  /// Text on keys and buttons.
+  static const key = TextStyle(
+    fontSize: 14,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0.1,
+    color: RecoColors.white,
+  );
+
+  /// Explanations under a control.
+  static const hint = TextStyle(
+    fontSize: 13,
+    height: 1.4,
+    color: RecoColors.grey,
+  );
+
+  /// Numeric readouts.
+  static const value = TextStyle(
+    fontFamily: monoFont,
+    fontSize: 12,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+    color: RecoColors.grey,
+  );
+}
+
+/// Spacing steps; everything on screen sits on this 4 px grid.
+abstract final class RecoSpace {
+  static const xs = 4.0;
+  static const s = 8.0;
+  static const m = 12.0;
+
+  /// Screen edge padding.
+  static const l = 16.0;
+
+  /// Between sections.
+  static const xl = 24.0;
+}
 
 ThemeData buildRecoTheme() {
   const scheme = ColorScheme.dark(
@@ -40,6 +102,10 @@ ThemeData buildRecoTheme() {
     scaffoldBackgroundColor: RecoColors.bg,
     dividerColor: RecoColors.line,
     dialogTheme: const DialogThemeData(backgroundColor: RecoColors.panel),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: RecoColors.panelHi,
+      shape: RoundedRectangleBorder(),
+    ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: RecoColors.panel,
     ),

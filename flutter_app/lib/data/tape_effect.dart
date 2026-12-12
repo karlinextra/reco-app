@@ -3,10 +3,10 @@ import 'dart:typed_data';
 
 /// Tape emulation presets offered on the Process screen (docs/spec.md §15).
 enum TapePreset {
-  off('OFF', 'No tape colour.'),
-  subtle('SUBTLE', 'A little glue and warmth, barely audible wobble.'),
-  warm('WARM', 'Rounded highs, fuller lows, gentle saturation.'),
-  lofi('LO-FI', 'Worn cassette: obvious wobble, hiss and dull highs.');
+  off('Off', 'No tape colour.'),
+  subtle('Subtle', 'A little glue and warmth, barely audible wobble.'),
+  warm('Warm', 'Rounded highs, fuller lows, gentle saturation.'),
+  lofi('Lo-fi', 'Worn cassette: obvious wobble, hiss and dull highs.');
 
   const TapePreset(this.label, this.description);
   final String label;

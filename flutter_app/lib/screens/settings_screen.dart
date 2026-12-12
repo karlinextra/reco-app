@@ -25,27 +25,24 @@ class SettingsScreen extends StatelessWidget {
         builder: (context, _) {
           final locked = controller.isTakeActive;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            padding: const EdgeInsets.fromLTRB(
+              RecoSpace.l,
+              RecoSpace.l,
+              RecoSpace.l,
+              RecoSpace.xl,
+            ),
             children: [
-              const Text(
-                'SETTINGS',
-                style: TextStyle(
-                  fontFamily: monoFont,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 4,
-                ),
-              ),
+              const Text('Settings', style: RecoText.title),
               if (locked)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    'LOCKED WHILE RECORDING',
-                    style: monoLabel.copyWith(color: RecoColors.warm),
+                    'Locked while recording',
+                    style: RecoText.label.copyWith(color: RecoColors.warm),
                   ),
                 ),
               _Section(
-                title: 'SAMPLE RATE',
+                title: 'Sample rate',
                 hint: controller.sampleRate > 0
                     ? 'Input is running at ${AppSettings.sampleRateLabel(controller.sampleRate)}.'
                     : null,
@@ -57,7 +54,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
-                title: 'BIT DEPTH',
+                title: 'Bit depth',
                 hint:
                     '24-bit is the safe default. 32-bit float cannot clip in the file.',
                 child: _Choices<int>(
@@ -68,7 +65,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
-                title: 'FILES PER TAKE',
+                title: 'Files per take',
                 hint:
                     'Mono files are easier to mix in a DAW; a single file is easier to share.',
                 child: _Choices<FileMode>(
@@ -81,7 +78,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
-                title: 'STORAGE',
+                title: 'Storage',
                 child: SelectableText(
                   takes.root.path,
                   style: const TextStyle(
@@ -92,10 +89,10 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               const _Section(
-                title: 'ABOUT',
+                title: 'About',
                 child: Text(
                   'Reco — multichannel field recorder.',
-                  style: TextStyle(color: RecoColors.grey),
+                  style: RecoText.hint,
                 ),
               ),
             ],
@@ -114,19 +111,16 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 24),
+    padding: const EdgeInsets.only(top: RecoSpace.xl),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: monoLabel),
+        Text(title, style: RecoText.label),
         const SizedBox(height: 8),
         child,
         if (hint != null) ...[
           const SizedBox(height: 6),
-          Text(
-            hint!,
-            style: const TextStyle(fontSize: 12, color: RecoColors.grey),
-          ),
+          Text(hint!, style: RecoText.hint),
         ],
       ],
     ),
@@ -160,7 +154,7 @@ class _Choices<T> extends StatelessWidget {
             onTap: onSelected == null ? null : () => onSelected!(v),
             child: Container(
               height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              padding: const EdgeInsets.symmetric(horizontal: RecoSpace.l),
               decoration: BoxDecoration(
                 color: v == selected ? RecoColors.white : RecoColors.panel,
                 border: Border.all(
@@ -171,9 +165,8 @@ class _Choices<T> extends StatelessWidget {
               child: Center(
                 widthFactor: 1,
                 child: Text(
-                  label(v).toUpperCase(),
-                  style: monoLabel.copyWith(
-                    fontSize: 12,
+                  label(v),
+                  style: RecoText.key.copyWith(
                     color: v == selected
                         ? Colors.black
                         : (onSelected == null

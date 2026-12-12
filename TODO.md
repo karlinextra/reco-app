@@ -24,8 +24,12 @@
 ## Next — product
 
 - [ ] Final application ID, app icon, release signing
-- [x] Process: preview plays the rendered result (tape, fades, normalise applied)
-- [ ] Process: zoom on the waveform, progress for long takes, preview only a window of long selections
+- [x] Editor: play key with a playhead on the waveform; plays the rendered result (tape, fades, normalise applied)
+- [x] Editor: scratch mode with a jog wheel (native sample player), record the scratch as a new take
+- [x] UI pass: sentence-case type scale, 4 px spacing grid, record block red only while recording, pause inside the record key, blue solo
+- [ ] Editor: zoom on the waveform, tap to seek, progress for long takes
+- [ ] Scratch: tune the feel on real phones (latency, platter mass), multi-channel takes, tape delay
+- [ ] Bundle a typeface (e.g. Inter + JetBrains Mono) instead of the system fonts
 - [x] Tape effect, offline: SUBTLE / WARM / LO-FI presets (saturation, head bump, wow and flutter, high cut, hiss)
 - [ ] Tape: tune presets by ear on real recordings; user-adjustable amount
 - [ ] Export to FLAC and AAC (MediaCodec)

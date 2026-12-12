@@ -7,7 +7,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'app.dart';
 import 'audio/audio_engine.dart';
 import 'audio/fake_audio_engine.dart';
+import 'audio/fake_sample_player.dart';
 import 'audio/native_audio_engine.dart';
+import 'audio/native_sample_player.dart';
 import 'audio/platform_bridge.dart';
 import 'data/settings.dart';
 import 'data/take_repository.dart';
@@ -31,7 +33,13 @@ Future<void> main() async {
     requestPermission: _requestMicrophone,
   );
 
-  runApp(RecoApp(controller: controller, takes: takes));
+  runApp(
+    RecoApp(
+      controller: controller,
+      takes: takes,
+      player: Platform.isAndroid ? NativeSamplePlayer() : FakeSamplePlayer(),
+    ),
+  );
   await controller.init();
 }
 

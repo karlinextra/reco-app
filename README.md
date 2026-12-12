@@ -13,10 +13,12 @@ small C++ audio core built with [Oboe](https://github.com/google/oboe).
   app crash: WAV headers are refreshed every two seconds and orphaned takes are
   recovered into the library.
 - Library with waveform, preview playback, rename, share and delete.
-- Process screen: crop, fade in / out and normalise a take; the result is saved
+- Editor: crop, fade in / out and normalise a take; play with a moving
+  playhead; scratch mode with a jog wheel whose performance can be recorded.
+  Whatever is saved is stored
   as a new take and the original is kept.
+- Tape colour in the editor: Subtle, Warm and Lo-fi presets.
 
-- Tape colour on the Process screen: SUBTLE, WARM and LO-FI presets.
 
 EQ and export to compressed formats are not built yet — see
 [`TODO.md`](TODO.md).
