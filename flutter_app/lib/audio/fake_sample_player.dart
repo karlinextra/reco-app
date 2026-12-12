@@ -69,6 +69,9 @@ class FakeSamplePlayer implements SamplePlayer {
   }
 
   @override
+  void setFeel({required double followSeconds, required double motorSeconds}) {}
+
+  @override
   int get length => _length;
 
   @override

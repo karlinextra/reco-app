@@ -19,20 +19,83 @@ namespace {
 // Size of the header written by WavWriter; the samples start right after it.
 const size_t kWavHeaderSize = 68;
 
-// While a finger holds the platter the audio chases the finger's position.
-// It aims to close the gap in kFollowSeconds; shorter is tighter but passes
-// the jitter of touch events (which arrive at ~60-120 Hz) into the sound.
-const double kFollowSeconds = 0.025;
-// Smoothing of the speed itself while held, and the mass of the platter when
-// the motor takes over again (spin-up after a scratch, run-down on pause).
-const double kHandSmoothSeconds = 0.006;
-const double kMotorSmoothSeconds = 0.09;
+// Smoothing of the speed itself while held.
+const double kHandSmoothSeconds = 0.004;
+// Longest time a step of the finger is spread over; beyond it the finger
+// counts as having stopped.
+const double kMaxGlideSeconds = 0.035;
+// Closer than this to the motor's speed counts as locked on.
+const double kLockRate = 1e-4;
 // A hand cannot move a record much faster than this multiple of normal speed.
 const double kMaxRate = 12.0;
 // Below this speed the platter counts as stopped and outputs silence.
-const double kSilentRate = 1e-4;
+const double kSilentRate = 5e-5;
 
 const int kCaptureRingSeconds = 4;
+
+// Windowed-sinc interpolation kernels, one set per playback speed range.
+const int kSincTaps = 16;
+const int kSincPhases = 128;
+// Kernel cutoffs as a fraction of Nyquist. The first serves speeds up to 1x;
+// each next one serves faster movement. At the low end 16 taps cannot be a
+// sharp filter any more, but a fast scratch is noise-like anyway and what
+// matters there is that the top does not fold back.
+const double kSincCutoffs[] = {0.94, 0.70, 0.50, 0.35, 0.25, 0.18, 0.125, 0.09};
+const int kSincSets = sizeof(kSincCutoffs) / sizeof(kSincCutoffs[0]);
+
+class SincTables {
+public:
+    SincTables() {
+        const double pi = 3.14159265358979323846;
+        const int half = kSincTaps / 2;
+        for (int s = 0; s < kSincSets; ++s) {
+            const double fc = kSincCutoffs[s];
+            // One extra phase so the callback can blend phase p with p + 1.
+            for (int p = 0; p <= kSincPhases; ++p) {
+                const double frac = double(p) / kSincPhases;
+                double sum = 0.0;
+                double row[kSincTaps];
+                for (int k = 0; k < kSincTaps; ++k) {
+                    // Distance from the wanted point to tap k.
+                    const double x = double(k - (half - 1)) - frac;
+                    const double sinc = x == 0.0 ? 1.0 : std::sin(pi * fc * x) / (pi * fc * x);
+                    // Blackman-Harris window over the kernel's span.
+                    const double w = (x + half) / kSincTaps;
+                    const double window =
+                        w <= 0.0 || w >= 1.0
+                            ? 0.0
+                            : 0.35875 - 0.48829 * std::cos(2 * pi * w) +
+                                  0.14128 * std::cos(4 * pi * w) - 0.01168 * std::cos(6 * pi * w);
+                    row[k] = fc * sinc * window;
+                    sum += row[k];
+                }
+                // Unity gain at DC for every phase: no level wobble as the
+                // read position moves between samples.
+                for (int k = 0; k < kSincTaps; ++k) table_[s][p][k] = float(row[k] / sum);
+            }
+        }
+    }
+
+    // The kernel set whose cutoff keeps a signal played at `speed` alias-free.
+    const float (*forSpeed(double speed) const)[kSincTaps] {
+        int s = 0;
+        if (speed > 1.0) {
+            const double needed = kSincCutoffs[0] / speed;
+            while (s < kSincSets - 1 && kSincCutoffs[s] > needed) ++s;
+        }
+        return table_[s];
+    }
+
+private:
+    float table_[kSincSets][kSincPhases + 1][kSincTaps];
+};
+
+// Built on first use, which is load() on the control thread: the audio
+// thread only ever reads it.
+const SincTables &sincTables() {
+    static const SincTables tables;
+    return tables;
+}
 
 double smoothingCoeff(double seconds, int sampleRate) {
     return 1.0 - std::exp(-1.0 / (seconds * sampleRate));
@@ -87,11 +150,13 @@ int Player::load(const std::string &path) {
     sampleRate_ = int(rate);
     bitDepth_ = bits;
     frames_ = int64_t((mapSize_ - kWavHeaderSize) / (size_t(bits / 8) * channels));
+    sincTables();
     // Start reading the file in now, so the audio thread rarely waits for it.
     madvise(map_, mapSize_, MADV_WILLNEED);
 
     pos_ = 0.0;
     rate_ = 0.0;
+    gliding_ = false;
     position_.store(0.0);
     playing_.store(false);
     held_.store(false);
@@ -227,33 +292,75 @@ oboe::DataCallbackResult Player::onAudioReady(oboe::AudioStream *, void *audioDa
     const double target = target_.load(std::memory_order_relaxed);
     bool playing = playing_.load(std::memory_order_relaxed);
 
-    const double follow = 1.0 / (kFollowSeconds * sampleRate_);
+    // The finger's position arrives in steps, one per touch event. Followed
+    // as they are, the steps turn into a flutter at the touch rate. So glide
+    // from one reported position to the next over the time the previous step
+    // took: a steady hand then gives a steady speed.
+    if (!held) {
+        gliding_ = false;
+    } else if (!gliding_) {
+        gliding_ = true;
+        glidePos_ = glideTo_ = target;
+        glideLeft_ = 0;
+        sinceTarget_ = 0;
+    } else if (target != glideTo_) {
+        const int64_t maxGlide = int64_t(kMaxGlideSeconds * sampleRate_);
+        glideTo_ = target;
+        glideLeft_ = std::max<int64_t>(1, std::min(sinceTarget_, maxGlide));
+        sinceTarget_ = 0;
+    }
+
+    const double follow = 1.0 / (followSeconds_.load(std::memory_order_relaxed) * sampleRate_);
     const double handCoeff = smoothingCoeff(kHandSmoothSeconds, sampleRate_);
-    const double motorCoeff = smoothingCoeff(kMotorSmoothSeconds, sampleRate_);
+    const double motorCoeff =
+        smoothingCoeff(motorSeconds_.load(std::memory_order_relaxed), sampleRate_);
 
     for (int32_t f = 0; f < numFrames; ++f) {
         if (held) {
+            if (glideLeft_ > 0) {
+                glidePos_ += (glideTo_ - glidePos_) / double(glideLeft_);
+                --glideLeft_;
+            }
+            ++sinceTarget_;
             const double wanted =
-                std::max(-kMaxRate, std::min(kMaxRate, (target - pos_) * follow));
+                std::max(-kMaxRate, std::min(kMaxRate, (glidePos_ - pos_) * follow));
             rate_ += (wanted - rate_) * handCoeff;
         } else {
-            rate_ += ((playing ? 1.0 : 0.0) - rate_) * motorCoeff;
+            const double motor = playing ? 1.0 : 0.0;
+            rate_ += (motor - rate_) * motorCoeff;
+            // Lock on once the platter is up to speed (or at rest), and sit
+            // exactly on the sample grid: normal playback is then a straight
+            // copy of the file, with no interpolation at all.
+            if (std::fabs(rate_ - motor) < kLockRate) {
+                rate_ = motor;
+                pos_ = std::round(pos_);
+            }
         }
 
-        if (std::fabs(rate_) < kSilentRate) {
+        const double speed = std::fabs(rate_);
+        const int64_t i = int64_t(std::floor(pos_));
+        const double frac = pos_ - double(i);
+        if (speed < kSilentRate) {
             for (int ch = 0; ch < channels; ++ch) *out++ = 0.0f;
+        } else if (rate_ == 1.0 && frac == 0.0) {
+            for (int ch = 0; ch < channels; ++ch) *out++ = sampleAt(i, ch);
         } else {
-            // 4-point Hermite interpolation: cheap, and much cleaner than
-            // linear when the record moves slowly.
-            const int64_t i = int64_t(std::floor(pos_));
-            const float t = float(pos_ - double(i));
+            // Band-limited interpolation. Faster than normal speed squeezes
+            // the spectrum upwards; the kernel's cutoff drops with the speed
+            // so what would fold back as aliasing is filtered out instead.
+            const float (*kernel)[kSincTaps] = sincTables().forSpeed(speed);
+            const double phase = frac * kSincPhases;
+            const int p = int(phase);
+            const float blend = float(phase - p);
+            float coeff[kSincTaps];
+            for (int k = 0; k < kSincTaps; ++k) {
+                coeff[k] = kernel[p][k] + (kernel[p + 1][k] - kernel[p][k]) * blend;
+            }
+            const int64_t first = i - (kSincTaps / 2 - 1);
             for (int ch = 0; ch < channels; ++ch) {
-                const float y0 = sampleAt(i - 1, ch), y1 = sampleAt(i, ch);
-                const float y2 = sampleAt(i + 1, ch), y3 = sampleAt(i + 2, ch);
-                const float c1 = 0.5f * (y2 - y0);
-                const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
-                const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-                *out++ = ((c3 * t + c2) * t + c1) * t + y1;
+                float acc = 0.0f;
+                for (int k = 0; k < kSincTaps; ++k) acc += coeff[k] * sampleAt(first + k, ch);
+                *out++ = acc;
             }
         }
 
@@ -340,4 +447,9 @@ void Player::drainToDisk() {
         const size_t count = ring_.read(diskBuffer_.data(), std::min(available, diskBuffer_.size()));
         writer_->write(diskBuffer_.data(), count / channels);
     }
+}
+
+void Player::setFeel(double followSeconds, double motorSeconds) {
+    followSeconds_.store(std::max(0.002, std::min(followSeconds, 1.0)));
+    motorSeconds_.store(std::max(0.005, std::min(motorSeconds, 3.0)));
 }

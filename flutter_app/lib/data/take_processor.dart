@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'take.dart';
 import 'tape_effect.dart';
+import 'warp.dart';
 
 /// What to do to a take. Frames are counted from the start of the source.
 class ProcessParams {
@@ -14,6 +15,7 @@ class ProcessParams {
     this.fadeOutFrames = 0,
     this.normalize = false,
     this.tape = TapePreset.off,
+    this.warp = WarpSettings.none,
   });
 
   /// Kept region: [startFrame, endFrame).
@@ -27,6 +29,10 @@ class ProcessParams {
 
   /// Tape colour, applied after the crop and before normalisation and fades.
   final TapePreset tape;
+
+  /// Speed and pitch change, applied to the kept region before anything else.
+  /// Fade lengths count frames of the result.
+  final WarpSettings warp;
 
   /// Just below full scale, so later lossy encoding does not clip.
   static const normalizeTargetDb = -1.0;
@@ -44,7 +50,7 @@ const _chunkFrames = 32768;
 const _peakBuckets = 300;
 
 /// Renders [sources] (the WAV files of one take) into [destinations] with
-/// crop, tape colour, normalisation and fades applied. The sources are never modified.
+/// crop, speed / pitch, tape colour, normalisation and fades applied. The sources are never modified.
 ///
 /// All files get the same gain so the balance between channels of a
 /// split-mono take is preserved. Runs file IO and sample maths in the calling
@@ -65,7 +71,67 @@ Future<ProcessResult> renderProcessed(
   final end = params.endFrame.clamp(start, total);
   final frames = end - start;
   if (frames == 0) throw ArgumentError('The selection is empty');
+  final outBits = [for (final info in infos) info.bitDepth];
 
+  if (!params.warp.active) {
+    return _renderRegion(
+      sources,
+      infos,
+      outBits,
+      destinations,
+      start,
+      frames,
+      params,
+    );
+  }
+
+  // Speed / pitch first, into temporary float files; everything else then
+  // runs on those, so tape colour, gain and fades act on the final timing.
+  final warped = [for (final d in destinations) '$d.warp'];
+  try {
+    final warpedInfos = <WavInfo>[];
+    for (var i = 0; i < sources.length; i++) {
+      final count = await warpFile(
+        source: sources[i],
+        info: infos[i],
+        start: start,
+        frames: frames,
+        warp: params.warp,
+        destination: warped[i],
+      );
+      warpedInfos.add(
+        WavInfo(infos[i].channels, infos[i].sampleRate, 32, count),
+      );
+    }
+    final warpedFrames = warpedInfos.map((i) => i.frames).reduce(math.min);
+    return await _renderRegion(
+      warped,
+      warpedInfos,
+      outBits,
+      destinations,
+      0,
+      warpedFrames,
+      params,
+    );
+  } finally {
+    for (final path in warped) {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    }
+  }
+}
+
+/// Tape colour, gain and fades over [frames] frames of [sources] starting at
+/// [start], written to [destinations] with bit depths [outBits].
+Future<ProcessResult> _renderRegion(
+  List<String> sources,
+  List<WavInfo> infos,
+  List<int> outBits,
+  List<String> destinations,
+  int start,
+  int frames,
+  ProcessParams params,
+) async {
   TapeProcessor? makeTape(int file) {
     final settings = params.tape.settings;
     return settings == null
@@ -123,7 +189,7 @@ Future<ProcessResult> renderProcessed(
     final out = await File(destinations[i]).open(mode: FileMode.write);
     try {
       await out.writeFrom(
-        wavHeader(info.channels, info.sampleRate, info.bitDepth, frames),
+        wavHeader(info.channels, info.sampleRate, outBits[i], frames),
       );
       await _forEachChunk(sources[i], info, start, frames, (
         samples,
@@ -145,7 +211,7 @@ Future<ProcessResult> renderProcessed(
             if (s.abs() > peaks[bucket]) peaks[bucket] = math.min(1.0, s.abs());
           }
         }
-        await out.writeFrom(_encode(samples, info.bitDepth));
+        await out.writeFrom(_encode(samples, outBits[i]));
       });
     } finally {
       await out.close();
@@ -177,7 +243,7 @@ Future<void> _forEachChunk(
       final bytes = await raf.read(want * blockAlign);
       final got = bytes.length ~/ blockAlign;
       if (got == 0) break;
-      await onChunk(_decode(bytes, got * info.channels, info.bitDepth), done);
+      await onChunk(decodePcm(bytes, got * info.channels, info.bitDepth), done);
       done += got;
     }
   } finally {
@@ -185,7 +251,8 @@ Future<void> _forEachChunk(
   }
 }
 
-Float64List _decode(Uint8List bytes, int count, int bitDepth) {
+/// Decodes [count] little-endian PCM / float samples to -1..1.
+Float64List decodePcm(Uint8List bytes, int count, int bitDepth) {
   final data = ByteData.sublistView(bytes);
   final out = Float64List(count);
   switch (bitDepth) {

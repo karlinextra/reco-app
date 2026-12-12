@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/audio_engine.dart';
+import '../theme.dart' show AppFont;
 
 /// User preferences, persisted with shared_preferences.
 class AppSettings extends ChangeNotifier {
@@ -25,6 +26,13 @@ class AppSettings extends ChangeNotifier {
 
   FileMode get fileMode => FileMode.values[_prefs.getInt('fileMode') ?? 0];
   set fileMode(FileMode v) => _set(() => _prefs.setInt('fileMode', v.index));
+
+  AppFont get font =>
+      AppFont.values[(_prefs.getInt('font') ?? 0).clamp(
+        0,
+        AppFont.values.length - 1,
+      )];
+  set font(AppFont v) => _set(() => _prefs.setInt('font', v.index));
 
   /// [InputDevice.key] of the last chosen input, empty = system default.
   String get deviceKey => _prefs.getString('deviceKey') ?? '';

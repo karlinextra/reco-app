@@ -90,6 +90,11 @@ RECO_EXPORT void reco_player_seek(double frame);
 // held = 0: the finger left; the motor takes over again.
 RECO_EXPORT void reco_player_scratch(int32_t held, double targetFrame);
 
+// How the platter answers. followSeconds: time to catch up with the finger
+// (small = tight vinyl, large = heavy tape reel). motorSeconds: time for the
+// motor to bring it back to speed after a release or on play / pause.
+RECO_EXPORT void reco_player_set_feel(double followSeconds, double motorSeconds);
+
 // Current position in frames, and the file's length and sample rate.
 RECO_EXPORT double reco_player_get_position(void);
 RECO_EXPORT int64_t reco_player_get_length(void);

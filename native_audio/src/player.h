@@ -34,6 +34,9 @@ public:
     // held: a finger is on the platter and the audio follows targetFrame.
     // Released, the platter spins back up to normal speed (or to rest).
     void scratch(bool held, double targetFrame);
+    // How the platter answers: seconds to catch up with the finger, and
+    // seconds for the motor to bring it back to speed.
+    void setFeel(double followSeconds, double motorSeconds);
 
     double position() const { return position_.load(); }
     int64_t length() const { return frames_; }
@@ -79,12 +82,20 @@ private:
     std::atomic<double> target_{0.0};
     std::atomic<double> seekRequest_{-1.0};
     std::atomic<bool> streamLost_{false};
+    std::atomic<double> followSeconds_{0.012};
+    std::atomic<double> motorSeconds_{0.09};
     // Audio -> control thread.
     std::atomic<double> position_{0.0};
 
     // Owned by the audio thread.
     double pos_ = 0.0;
     double rate_ = 0.0;
+    // Glide between the finger positions reported by touch events.
+    bool gliding_ = false;
+    double glidePos_ = 0.0;
+    double glideTo_ = 0.0;
+    int64_t glideLeft_ = 0;
+    int64_t sinceTarget_ = 0;
 
     // Capture path.
     std::atomic<bool> capturing_{false};

@@ -115,7 +115,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Ready'), findsOneWidget);
+    expect(find.text('READY'), findsOneWidget);
     expect(find.text('REC_0001'), findsOneWidget);
     expect(find.text('L'), findsOneWidget);
     expect(find.text('R'), findsOneWidget);

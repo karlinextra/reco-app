@@ -14,10 +14,12 @@ small C++ audio core built with [Oboe](https://github.com/google/oboe).
   recovered into the library.
 - Library with waveform, preview playback, rename, share and delete.
 - Editor: crop, fade in / out and normalise a take; play with a moving
-  playhead; scratch mode with a jog wheel whose performance can be recorded.
+  playhead; speed and pitch (tape-style or independent); a Scratch deck with
+  a jog wheel and a Tape deck with a windable cassette, both recordable.
   Whatever is saved is stored
   as a new take and the original is kept.
-- Tape colour in the editor: Subtle, Warm and Lo-fi presets.
+- Tape colour in the Tape deck: Subtle, Warm and Lo-fi presets.
+- Choice of typeface in Settings (Inter, IBM Plex Sans, JetBrains Mono, system).
 
 
 EQ and export to compressed formats are not built yet — see

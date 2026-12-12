@@ -6,6 +6,7 @@ import '../audio/platform_bridge.dart';
 import '../data/settings.dart';
 import '../state/recorder_controller.dart';
 import '../theme.dart';
+import '../widgets/reco_mark.dart';
 import '../widgets/segment_meter.dart';
 import '../widgets/waveform.dart';
 
@@ -82,19 +83,7 @@ class _Header extends StatelessWidget {
     final device = controller.device;
     return Row(
       children: [
-        Container(width: 10, height: 10, color: RecoColors.red),
-        const SizedBox(width: RecoSpace.s),
-        // The wordmark is the one place that stays in spaced capitals.
-        const Text(
-          'RECO',
-          style: TextStyle(
-            fontFamily: monoFont,
-            fontSize: 18,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 4,
-            color: RecoColors.white,
-          ),
-        ),
+        const RecoWordmark(),
         const SizedBox(width: RecoSpace.l),
         // Takes the rest of the row and pins the selector to the right edge.
         Expanded(
@@ -254,7 +243,7 @@ class _MasterBlock extends StatelessWidget {
                   Text(
                     formatDuration(elapsed),
                     style: TextStyle(
-                      fontFamily: monoFont,
+                      fontFeatures: tabularFigures,
                       fontSize: 46,
                       height: 1.1,
                       fontWeight: FontWeight.w700,
@@ -264,7 +253,7 @@ class _MasterBlock extends StatelessWidget {
                   Text(
                     '.${elapsed.inMilliseconds.remainder(1000) ~/ 100}',
                     style: TextStyle(
-                      fontFamily: monoFont,
+                      fontFeatures: tabularFigures,
                       fontSize: 22,
                       color: dim,
                     ),
@@ -458,8 +447,8 @@ class _StatusBadgeState extends State<_StatusBadge>
   Widget build(BuildContext context) {
     final active = widget.recording || widget.paused;
     final label = widget.recording
-        ? 'Recording'
-        : (widget.paused ? 'Paused' : 'Ready');
+        ? 'REC'
+        : (widget.paused ? 'PAUSED' : 'READY');
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -478,7 +467,10 @@ class _StatusBadgeState extends State<_StatusBadge>
         const SizedBox(width: RecoSpace.s),
         Text(
           label,
+          // Capitals on purpose: this is the lamp of a hardware recorder.
           style: RecoText.key.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.6,
             color: widget.recording ? Colors.white : RecoColors.white,
           ),
         ),
@@ -664,7 +656,6 @@ class _ToggleKey extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontFamily: monoFont,
             fontWeight: FontWeight.w900,
             fontSize: 16,
             color: on ? Colors.black : RecoColors.white,
@@ -675,13 +666,11 @@ class _ToggleKey extends StatelessWidget {
   );
 }
 
-/// Stop on the left, one round key in the middle. The round key is the red
+/// A stop block on the left, one round key in the middle. The round key is the red
 /// record dot while idle or paused and turns into pause while recording.
 class _Transport extends StatelessWidget {
   const _Transport(this.controller);
   final RecorderController controller;
-
-  static const _sideWidth = 84.0;
 
   @override
   Widget build(BuildContext context) {
@@ -693,9 +682,7 @@ class _Transport extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          _TransportKey(
-            label: 'Stop',
-            icon: Icons.stop,
+          _StopKey(
             enabled: c.isTakeActive,
             onTap: () async {
               final messenger = ScaffoldMessenger.of(context);
@@ -745,58 +732,36 @@ class _Transport extends StatelessWidget {
             ),
           ),
           // Keeps the round key centred now that pause lives inside it.
-          const SizedBox(width: _sideWidth),
+          const SizedBox(width: _StopKey.size),
         ],
       ),
     );
   }
 }
 
-class _TransportKey extends StatelessWidget {
-  const _TransportKey({
-    required this.label,
-    required this.icon,
-    required this.enabled,
-    required this.onTap,
-  });
+/// Stop: a plain filled block, the shape of the stop symbol itself.
+class _StopKey extends StatelessWidget {
+  const _StopKey({required this.enabled, required this.onTap});
 
-  final String label;
-  final IconData icon;
   final bool enabled;
   final VoidCallback onTap;
 
+  static const size = 52.0;
+
   @override
-  Widget build(BuildContext context) {
-    final color = enabled ? RecoColors.white : RecoColors.line;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: label,
-      child: GestureDetector(
-        onTap: enabled ? onTap : null,
-        child: Container(
-          width: _Transport._sideWidth,
-          height: 64,
-          decoration: BoxDecoration(
-            color: RecoColors.panel,
-            border: Border.all(color: color, width: 2),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: color, size: 26),
-              ExcludeSemantics(
-                child: Text(
-                  label,
-                  style: RecoText.label.copyWith(color: color),
-                ),
-              ),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: enabled,
+    label: 'Stop',
+    child: GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: size,
+        height: size,
+        color: enabled ? RecoColors.white : RecoColors.line,
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _Notice extends StatelessWidget {

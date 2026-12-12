@@ -176,9 +176,13 @@ class TakeRepository extends ChangeNotifier {
     return out.first;
   }
 
-  /// Turns a WAV captured by the sample player (a scratch performance on
+  /// Turns a WAV captured by the sample player (a scratch or tape performance on
   /// [source]) into a new take. The capture file itself is left where it is.
-  Future<Take> importCapture(Take source, String wavPath) async {
+  Future<Take> importCapture(
+    Take source,
+    String wavPath, {
+    String label = 'scratch',
+  }) async {
     final baseName = await nextBaseName();
     final dir = dirFor(baseName);
     await Directory(dir).create(recursive: true);
@@ -194,7 +198,7 @@ class TakeRepository extends ChangeNotifier {
       );
       final take = Take(
         dir: dir,
-        name: '${source.name} (scratch)',
+        name: '${source.name} ($label)',
         createdAt: DateTime.now(),
         sampleRate: info.sampleRate,
         bitDepth: info.bitDepth,

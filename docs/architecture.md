@@ -132,6 +132,25 @@ Doing this in Dart keeps it unit-testable without a device. If processing
 grows real-time needs (effects that follow a control while it moves), that part
 moves into the native core behind new `reco_*` functions.
 
+### Speed and pitch
+
+`lib/data/warp.dart`. Runs first in `renderProcessed`, on the cropped region,
+into a temporary 32-bit float file; tape colour, gain and fades then work on
+the result (fade lengths count frames of the result). Three modes:
+
+- **Tape** — plain resampling with a 32-tap windowed sinc whose cutoff drops
+  when speeding up. Speed and pitch move together. No artefacts.
+- **Beats / Tones** — independent speed and pitch. A WSOLA time-stretch
+  (overlapping grains, each nudged to where its waveform best continues the
+  previous one) followed by the same resampler for the pitch part. Beats uses
+  30 ms grains (transients stay sharp), Tones 85 ms (sustained notes stay
+  smooth). This is a time-domain method: good within about ±50 % speed and a
+  few semitones, audibly grainy beyond. A phase vocoder would be the next
+  step up.
+
+Everything is streamed through a sliding window, so memory does not grow with
+the take.
+
 ### Tape effect
 
 `tape_effect.dart` is one more stage of the same offline render, placed after
@@ -146,7 +165,7 @@ normalise off it is only turned down if it would otherwise clip. The wobble is
 a function of the frame position, so all channels and all files of a split
 take drift together; the hiss is seeded per file and independent per channel.
 
-### Sample player, playhead and scratch
+### Sample player, playhead, scratch and tape
 
 The editor does not use `just_audio` (the Library still does). Its transport
 is `Player` in `native_audio/src/player.cpp`, reached through the
@@ -161,14 +180,31 @@ is `Player` in `native_audio/src/player.cpp`, reached through the
 - **How it plays.** The file is `mmap`ed and decoded sample by sample in the
   output callback, so length is not limited by RAM. The callback runs a small
   turntable model: a position and a speed. With the motor on, speed glides to
-  1; off, to 0. While a finger holds the jog, the position chases the
-  finger's target instead (4-point Hermite interpolation, any speed, both
-  directions). On release the motor takes over again.
-- **The jog.** `JogWheel` reports finger movement as angles; the screen turns
-  them into a target frame (one turn = 1.8 s, a 33⅓ rpm record) and calls
-  `scratch(held, targetFrame)`. The screen polls `position` at ~30 Hz to draw
-  the playhead on the waveform and to rotate the platter.
-- **Recording a scratch.** `startCapture` taps the player's own output into a
+  1; off, to 0. While a finger holds the deck, the position chases the
+  finger's target instead (any speed, both directions). On release the motor
+  takes over again.
+- **Sound quality while scratching.** Three things, all in the callback:
+  1. *Band-limited interpolation.* 16-tap windowed-sinc kernels, precomputed
+     for 128 phases and 8 cutoffs. Above normal speed the kernel with the
+     lower cutoff is used, so the spectrum that would fold back as aliasing
+     is filtered out. (The earlier 4-point Hermite had no such filter.)
+  2. *Glide between touch events.* The finger position arrives in steps at
+     the touch rate. Each step is spread over the time the previous one took,
+     so a steady hand gives a steady speed rather than a flutter.
+  3. *Lock-on.* At exactly normal speed the position snaps to the sample grid
+     and samples are copied without interpolation: plain playback is
+     bit-exact.
+- **Feel.** `reco_player_set_feel(followSeconds, motorSeconds)` sets how
+  tightly the audio follows the hand and how heavy the motor is. The editor
+  uses a tight setting for the record, a slow heavy one for the cassette and
+  a near-instant motor when no deck is open.
+- **The decks.** Two tabs in the editor: Scratch (blue, `JogWheel`, one turn
+  = 1.8 s) and Tape (green, `CassetteDeck`, dragged sideways; a swipe across
+  it winds 6 s). Both report hand movement, the screen turns it into a target
+  frame and calls `scratch(held, targetFrame)`. The tape colour presets live
+  in the Tape tab. The screen polls `position` at ~30 Hz to draw the playhead,
+  rotate the platter or reels and move tape from one reel to the other.
+- **Recording a performance.** `startCapture` taps the player's own output into a
   ring buffer and a writer thread (the same pattern as the recorder). On stop
   `TakeRepository.importCapture` files the result as a new take, which opens
   in the editor; the source take is untouched.

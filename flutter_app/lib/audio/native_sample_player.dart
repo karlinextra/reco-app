@@ -30,6 +30,11 @@ class NativeSamplePlayer implements SamplePlayer {
           Void Function(Int32, Double),
           void Function(int, double)
         >('reco_player_scratch');
+    _setFeel = _lib
+        .lookupFunction<
+          Void Function(Double, Double),
+          void Function(double, double)
+        >('reco_player_set_feel');
     _getPosition = _lib.lookupFunction<Double Function(), double Function()>(
       'reco_player_get_position',
     );
@@ -60,6 +65,7 @@ class NativeSamplePlayer implements SamplePlayer {
   late final int Function() _isPlaying;
   late final void Function(double) _seek;
   late final void Function(int, double) _scratch;
+  late final void Function(double, double) _setFeel;
   late final double Function() _getPosition;
   late final int Function() _getLength;
   late final int Function() _getSampleRate;
@@ -101,6 +107,10 @@ class NativeSamplePlayer implements SamplePlayer {
   @override
   void scratch({required bool held, double targetFrame = 0}) =>
       _scratch(held ? 1 : 0, targetFrame);
+
+  @override
+  void setFeel({required double followSeconds, required double motorSeconds}) =>
+      _setFeel(followSeconds, motorSeconds);
 
   @override
   double get position => _getPosition();

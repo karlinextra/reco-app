@@ -51,6 +51,9 @@ void reco_player_seek(double frame) { Player::instance().seek(frame); }
 void reco_player_scratch(int32_t held, double targetFrame) {
     Player::instance().scratch(held != 0, targetFrame);
 }
+void reco_player_set_feel(double followSeconds, double motorSeconds) {
+    Player::instance().setFeel(followSeconds, motorSeconds);
+}
 double reco_player_get_position(void) { return Player::instance().position(); }
 int64_t reco_player_get_length(void) { return Player::instance().length(); }
 int32_t reco_player_get_sample_rate(void) { return Player::instance().sampleRate(); }

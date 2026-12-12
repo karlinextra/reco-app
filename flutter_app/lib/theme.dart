@@ -1,7 +1,19 @@
 import 'package:flutter/material.dart';
 
+/// Typefaces offered under Settings → Font. [family] null is the system font.
+enum AppFont {
+  inter('Inter', 'Inter'),
+  plex('IBM Plex', 'IBMPlexSans'),
+  mono('JetBrains Mono', 'JetBrainsMono'),
+  system('System', null);
+
+  const AppFont(this.label, this.family);
+  final String label;
+  final String? family;
+}
+
 /// Palette from docs/spec.md §7: graphite, white, one red accent, warm amber.
-/// Blue is reserved for solo, amber for warnings and the tape section.
+/// Blue is solo and scratch, green is tape, amber is for warnings.
 abstract final class RecoColors {
   static const bg = Color(0xFF0B0E12);
   static const panel = Color(0xFF141A23);
@@ -10,16 +22,19 @@ abstract final class RecoColors {
   static const red = Color(0xFFFF4D4F);
   static const warm = Color(0xFFFFB86B);
   static const blue = Color(0xFF4DA3FF);
+  static const green = Color(0xFF4CD08A);
   static const grey = Color(0xFFA8B3C0);
   static const white = Color(0xFFF2F5F8);
 }
 
-/// System monospace. Used for numbers only (timers, levels, positions), so
-/// digits do not jump around while they change.
+/// System monospace, for file paths only. Numbers are set in the chosen
+/// typeface with [tabularFigures], so digits do not jump while they change.
 const monoFont = 'monospace';
+const tabularFigures = [FontFeature.tabularFigures()];
 
 /// Type scale. Words are set in the system sans in sentence case; capitals
-/// are kept for the wordmark and single-letter keys. Numbers use [value].
+/// are kept for the wordmark, the transport status and single-letter keys.
+/// Numbers use [value].
 abstract final class RecoText {
   /// Screen titles.
   static const title = TextStyle(
@@ -65,7 +80,7 @@ abstract final class RecoText {
 
   /// Numeric readouts.
   static const value = TextStyle(
-    fontFamily: monoFont,
+    fontFeatures: tabularFigures,
     fontSize: 12,
     height: 1.3,
     fontWeight: FontWeight.w500,
@@ -86,7 +101,7 @@ abstract final class RecoSpace {
   static const xl = 24.0;
 }
 
-ThemeData buildRecoTheme() {
+ThemeData buildRecoTheme([AppFont font = AppFont.inter]) {
   const scheme = ColorScheme.dark(
     primary: RecoColors.red,
     onPrimary: Colors.white,
@@ -98,6 +113,7 @@ ThemeData buildRecoTheme() {
   );
   return ThemeData(
     useMaterial3: true,
+    fontFamily: font.family,
     colorScheme: scheme,
     scaffoldBackgroundColor: RecoColors.bg,
     dividerColor: RecoColors.line,

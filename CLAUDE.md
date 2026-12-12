@@ -13,9 +13,10 @@ messages and docs in this repo are in English.
 flutter_app/            Flutter project (the only thing you build)
   lib/audio/            AudioEngine (recording) and SamplePlayer (editor playback, scratch): interface, FFI bindings, fake; platform bridge
   lib/state/            RecorderController (all recording logic), Meters
-  lib/data/             Take + take.json, TakeRepository, AppSettings, take_processor (offline edits), tape_effect (tape DSP)
+  lib/data/             Take + take.json, TakeRepository, AppSettings, take_processor (offline edits), warp (speed / pitch), tape_effect (tape DSP)
   lib/screens/          record / library / process / settings
-  lib/widgets/          SegmentMeter, WaveformView, JogWheel
+  lib/widgets/          SegmentMeter, WaveformView, JogWheel, CassetteDeck, RecoMark (logo + wordmark)
+  fonts/                bundled OFL typefaces (see fonts/README.md)
   android/app/          Gradle config, MainActivity.kt, RecordingService.kt
 native_audio/           C++ core, compiled by Gradle (externalNativeBuild)
   include/reco_audio.h  the C API — single source of truth for FFI
@@ -66,11 +67,13 @@ Read `docs/architecture.md` before changing the audio path. The short version:
 - State: plain `ChangeNotifier` / `ValueNotifier` + `ListenableBuilder`. No
   state-management package.
 - Type and spacing come from `lib/theme.dart`: `RecoText` (title, name, label,
-  key, hint, value) and `RecoSpace`. Words are sentence case in the system
-  sans; monospace (`RecoText.value`) is for numbers only; capitals are kept
-  for the RECO wordmark and one-letter keys (M, S). Do not add all-caps labels.
+  key, hint, value) and `RecoSpace`. Words are sentence case in the chosen
+  typeface (Settings → Font, `AppFont`; never hard-code a family); numbers use
+  `RecoText.value` (tabular figures); capitals are kept
+  for the wordmark, the READY / REC / PAUSED lamp and one-letter keys (M, S).
+  Do not add other all-caps labels.
 - Colours from `RecoColors`: red = record / primary action, blue = solo and
-  scratch, amber = tape and warnings. Square corners except round transport
+  scratch, green = tape, amber = warnings. Square corners except round transport
   keys, 44 px minimum tap targets, `Semantics` labels on custom controls.
 - Named constants instead of magic numbers; comments explain why, not what.
 - C++17, no exceptions thrown across the C API; errors are negative return
@@ -104,7 +107,7 @@ Project subagents live in `.claude/agents/`: `native-audio` (C++ core),
 ## Offline processing
 
 `lib/data/take_processor.dart` edits takes in pure Dart (crop, tape, fades,
-normalise), streamed in chunks inside `Isolate.run`. It never modifies the
+normalise; speed and pitch via `warp.dart`), streamed in chunks inside `Isolate.run`. It never modifies the
 source: `TakeRepository.createProcessed` writes a new take. Its WAV header and
 sample scaling must stay identical to `native_audio/src/wav_writer.cpp`. Unlike
 the native core, this code is fully covered by `flutter test` — keep it so.
@@ -115,8 +118,9 @@ renderer runs it twice — once to measure the peak, once to write — and both
 passes have to produce the same samples.
 
 The editor plays through the native `SamplePlayer`, not `just_audio`: play
-renders the selection to the app cache and loads it, the jog scratches it, and
-a recorded scratch becomes a new take (`TakeRepository.importCapture`). See
-"Sample player, playhead and scratch" in `docs/architecture.md`. Scratch feel
+renders the selection to the app cache and loads it, the Scratch jog or the
+Tape cassette moves it by hand, and
+a recorded performance becomes a new take (`TakeRepository.importCapture`). See
+"Sample player, playhead, scratch and tape" in `docs/architecture.md`. Scratch feel
 (latency, smoothing constants at the top of `player.cpp`) can only be judged
 on a real phone.

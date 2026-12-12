@@ -21,11 +21,15 @@ class RecoApp extends StatelessWidget {
   final SamplePlayer player;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Reco',
-    debugShowCheckedModeBanner: false,
-    theme: buildRecoTheme(),
-    home: _Shell(controller: controller, takes: takes, player: player),
+  Widget build(BuildContext context) => ListenableBuilder(
+    // Rebuilds the theme when the font choice changes.
+    listenable: controller.settings,
+    builder: (context, _) => MaterialApp(
+      title: 'Reco',
+      debugShowCheckedModeBanner: false,
+      theme: buildRecoTheme(controller.settings.font),
+      home: _Shell(controller: controller, takes: takes, player: player),
+    ),
   );
 }
 

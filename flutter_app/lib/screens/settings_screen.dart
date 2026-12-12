@@ -78,14 +78,19 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
+                title: 'Font',
+                child: _Choices<AppFont>(
+                  values: AppFont.values,
+                  selected: settings.font,
+                  label: (f) => f.label,
+                  onSelected: (v) => settings.font = v,
+                ),
+              ),
+              _Section(
                 title: 'Storage',
                 child: SelectableText(
                   takes.root.path,
-                  style: const TextStyle(
-                    fontFamily: monoFont,
-                    fontSize: 12,
-                    color: RecoColors.grey,
-                  ),
+                  style: const TextStyle(fontSize: 12, color: RecoColors.grey),
                 ),
               ),
               const _Section(

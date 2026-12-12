@@ -20,6 +20,11 @@ abstract class SamplePlayer {
   /// [targetFrame]. False: the motor takes over again.
   void scratch({required bool held, double targetFrame = 0});
 
+  /// How the platter answers: [followSeconds] to catch up with the finger
+  /// (small = tight vinyl, large = heavy tape reel), [motorSeconds] for the
+  /// motor to bring it back to speed.
+  void setFeel({required double followSeconds, required double motorSeconds});
+
   /// Position in frames (fractional), and the loaded file's size and rate.
   double get position;
   int get length;

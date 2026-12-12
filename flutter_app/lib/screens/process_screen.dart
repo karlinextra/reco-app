@@ -11,6 +11,8 @@ import '../data/take_processor.dart';
 import '../data/take_repository.dart';
 import '../data/tape_effect.dart';
 import '../theme.dart';
+import '../data/warp.dart';
+import '../widgets/cassette_deck.dart';
 import '../widgets/jog_wheel.dart';
 import '../widgets/waveform.dart';
 
@@ -44,6 +46,11 @@ class _ProcessScreenState extends State<ProcessScreen> {
 
   /// One turn of the jog is this much audio: a 33⅓ rpm record.
   static const _secondsPerTurn = 1.8;
+
+  /// A cassette reel turns faster than a record, and a swipe across the
+  /// whole cassette winds this much tape.
+  static const _secondsPerReelTurn = 1.0;
+  static const _secondsPerSwipe = 6.0;
   static const _tick = Duration(milliseconds: 33);
 
   // Selection as fractions of the take, 0..1.
@@ -56,7 +63,12 @@ class _ProcessScreenState extends State<ProcessScreen> {
 
   bool _saving = false;
   bool _rendering = false;
-  bool _scratchMode = false;
+  double _speed = 1;
+  double _semitones = 0;
+  WarpMode _warpMode = WarpMode.tape;
+
+  /// Which performance deck is open, if any.
+  _Deck? _deck;
   bool _capturing = false;
   bool _playing = false;
 
@@ -70,11 +82,11 @@ class _ProcessScreenState extends State<ProcessScreen> {
   /// playhead and the jog without rebuilding the screen.
   final _position = ValueNotifier<double>(0);
 
-  // Jog gesture: where the audio was when the finger landed, and how far the
-  // finger has turned since.
+  // Deck gesture: where the audio was when the finger landed, and how far the
+  // hand has moved it since, in frames.
   bool _jogHeld = false;
   double _jogOrigin = 0;
-  double _jogTurned = 0;
+  double _jogMoved = 0;
 
   /// Set once the player belongs to the next screen (after a scratch take).
   bool _handedOver = false;
@@ -95,7 +107,11 @@ class _ProcessScreenState extends State<ProcessScreen> {
       _fadeInSeconds > 0 ||
       _fadeOutSeconds > 0 ||
       _normalize ||
-      _tape != TapePreset.off;
+      _tape != TapePreset.off ||
+      _warp.active;
+
+  WarpSettings get _warp =>
+      WarpSettings(speed: _speed, semitones: _semitones, mode: _warpMode);
 
   ProcessParams get _params {
     final rate = _take.sampleRate;
@@ -106,16 +122,18 @@ class _ProcessScreenState extends State<ProcessScreen> {
       fadeOutFrames: (_fadeOutSeconds * rate).round(),
       normalize: _normalize,
       tape: _tape,
+      warp: _warp,
     );
   }
 
   Object get _paramsKey =>
-      (_start, _end, _fadeInSeconds, _fadeOutSeconds, _normalize, _tape);
+      (_start, _end, _fadeInSeconds, _fadeOutSeconds, _normalize, _tape, _warp);
 
   @override
   void initState() {
     super.initState();
     _ticker = Timer.periodic(_tick, (_) => _poll());
+    _applyFeel();
   }
 
   @override
@@ -217,10 +235,26 @@ class _ProcessScreenState extends State<ProcessScreen> {
     setState(() => _playing = _player.playing);
   }
 
-  Future<void> _toggleScratchMode() async {
-    setState(() => _scratchMode = !_scratchMode);
-    // Have the audio ready, so the first touch of the jog already sounds.
-    if (_scratchMode) await _ensureLoaded();
+  /// Opens a performance deck (or closes it when it is already open).
+  Future<void> _selectDeck(_Deck deck) async {
+    if (_capturing) return;
+    _jogRelease();
+    setState(() => _deck = _deck == deck ? null : deck);
+    _applyFeel();
+    // Have the audio ready, so the first touch already sounds.
+    if (_deck != null) await _ensureLoaded();
+  }
+
+  /// A record answers the hand at once; a tape reel is heavy and its motor
+  /// takes a moment to pull it back to speed. With no deck open, play and
+  /// pause should simply start and stop.
+  void _applyFeel() {
+    final (follow, motor) = switch (_deck) {
+      _Deck.scratch => (0.012, 0.09),
+      _Deck.tape => (0.07, 0.4),
+      null => (0.012, 0.005),
+    };
+    _player.setFeel(followSeconds: follow, motorSeconds: motor);
   }
 
   void _jogGrab() {
@@ -230,18 +264,15 @@ class _ProcessScreenState extends State<ProcessScreen> {
     }
     _jogHeld = true;
     _jogOrigin = _player.position;
-    _jogTurned = 0;
+    _jogMoved = 0;
     _player.scratch(held: true, targetFrame: _jogOrigin);
   }
 
-  void _jogTurn(double radians) {
+  /// The hand moved the medium by [seconds] of audio.
+  void _jogMove(double seconds) {
     if (!_jogHeld) return;
-    _jogTurned += radians;
-    final framesPerTurn = _secondsPerTurn * _player.sampleRate;
-    _player.scratch(
-      held: true,
-      targetFrame: _jogOrigin + _jogTurned / (2 * math.pi) * framesPerTurn,
-    );
+    _jogMoved += seconds * _player.sampleRate;
+    _player.scratch(held: true, targetFrame: _jogOrigin + _jogMoved);
   }
 
   void _jogRelease() {
@@ -278,7 +309,11 @@ class _ProcessScreenState extends State<ProcessScreen> {
     });
     try {
       if (frames == 0) throw StateError('nothing was recorded');
-      final take = await widget.takes.importCapture(_take, _capturePath!);
+      final take = await widget.takes.importCapture(
+        _take,
+        _capturePath!,
+        label: _deck == _Deck.tape ? 'tape' : 'scratch',
+      );
       if (!mounted) return;
       _unload();
       _handedOver = true;
@@ -430,31 +465,85 @@ class _ProcessScreenState extends State<ProcessScreen> {
                     ],
                   ),
                   const SizedBox(height: RecoSpace.xl),
-                  _SwitchKey(
-                    label: 'Scratch',
-                    detail: _scratchMode
-                        ? 'Turn the record with a finger'
-                        : 'Show the jog wheel',
-                    on: _scratchMode,
-                    onColor: RecoColors.blue,
-                    onTap: _capturing ? null : _toggleScratchMode,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _TabKey(
+                          label: 'Scratch',
+                          detail: 'Record',
+                          selected: _deck == _Deck.scratch,
+                          color: RecoColors.blue,
+                          onTap: () => _selectDeck(_Deck.scratch),
+                        ),
+                      ),
+                      const SizedBox(width: RecoSpace.s),
+                      Expanded(
+                        child: _TabKey(
+                          label: 'Tape',
+                          detail: _tape == TapePreset.off
+                              ? 'Cassette'
+                              : _tape.label,
+                          selected: _deck == _Deck.tape,
+                          color: RecoColors.green,
+                          onTap: () => _selectDeck(_Deck.tape),
+                        ),
+                      ),
+                    ],
                   ),
-                  if (_scratchMode) ...[
+                  if (_deck == _Deck.scratch) ...[
                     const SizedBox(height: RecoSpace.l),
                     Center(
                       child: JogWheel(
                         position: _position,
                         framesPerTurn: _secondsPerTurn * _take.sampleRate,
                         onGrab: _jogGrab,
-                        onTurn: _jogTurn,
+                        onTurn: (radians) =>
+                            _jogMove(radians / (2 * math.pi) * _secondsPerTurn),
                         onRelease: _jogRelease,
                       ),
                     ),
+                  ],
+                  if (_deck == _Deck.tape) ...[
+                    const SizedBox(height: RecoSpace.l),
+                    CassetteDeck(
+                      position: _position,
+                      length: _loaded ? _player.length : 0,
+                      framesPerTurn: _secondsPerReelTurn * _take.sampleRate,
+                      label: _take.name,
+                      onGrab: _jogGrab,
+                      onWind: (fraction) =>
+                          _jogMove(fraction * _secondsPerSwipe),
+                      onRelease: _jogRelease,
+                    ),
+                    const SizedBox(height: RecoSpace.m),
+                    Row(
+                      children: [
+                        for (final preset in TapePreset.values) ...[
+                          if (preset != TapePreset.values.first)
+                            const SizedBox(width: RecoSpace.s),
+                          Expanded(
+                            child: _ChoiceKey(
+                              label: preset.label,
+                              semantics: 'Tape ${preset.label}',
+                              selected: _tape == preset,
+                              color: RecoColors.green,
+                              onTap: () => _edit(() => _tape = preset),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: RecoSpace.s),
+                    Text(_tape.description, style: RecoText.hint),
+                  ],
+                  if (_deck != null) ...[
                     const SizedBox(height: RecoSpace.m),
                     Text(
                       _capturing
-                          ? 'Recording. Scratch, then press stop: the result opens as a new take.'
-                          : 'Press play and drag the record. The red key records what you play.',
+                          ? 'Recording. Play it by hand, then press stop: the result opens as a new take.'
+                          : _deck == _Deck.scratch
+                          ? 'Press play and drag the record. The red key records what you play.'
+                          : 'Press play and drag the cassette sideways to wind the tape. The red key records it.',
                       textAlign: TextAlign.center,
                       style: RecoText.hint,
                     ),
@@ -482,25 +571,57 @@ class _ProcessScreenState extends State<ProcessScreen> {
                     onTap: () => _edit(() => _normalize = !_normalize),
                   ),
                   const SizedBox(height: RecoSpace.xl),
-                  const Text('Tape', style: RecoText.label),
+                  const Text('Speed and pitch', style: RecoText.label),
                   const SizedBox(height: RecoSpace.s),
                   Row(
                     children: [
-                      for (final preset in TapePreset.values) ...[
-                        if (preset != TapePreset.values.first)
+                      for (final mode in WarpMode.values) ...[
+                        if (mode != WarpMode.values.first)
                           const SizedBox(width: RecoSpace.s),
                         Expanded(
-                          child: _PresetKey(
-                            label: preset.label,
-                            selected: _tape == preset,
-                            onTap: () => _edit(() => _tape = preset),
+                          child: _ChoiceKey(
+                            label: mode.label,
+                            semantics: 'Warp ${mode.label}',
+                            selected: _warpMode == mode,
+                            color: RecoColors.white,
+                            onTap: () => _edit(() => _warpMode = mode),
                           ),
                         ),
                       ],
                     ],
                   ),
                   const SizedBox(height: RecoSpace.s),
-                  Text(_tape.description, style: RecoText.hint),
+                  // The slider works in octaves so that half and double
+                  // speed sit at equal distances from the middle.
+                  _ValueSlider(
+                    label: 'Speed',
+                    value: math.log(_speed) / math.ln2,
+                    min: -1,
+                    max: 1,
+                    divisions: 40,
+                    display: '${(_speed * 100).round()}%',
+                    onChanged: (v) => _edit(
+                      () => _speed = (math.pow(2, v) * 100).round() / 100,
+                    ),
+                    onReset: () => _edit(() => _speed = 1),
+                  ),
+                  _ValueSlider(
+                    label: 'Pitch',
+                    value: _warp.effectiveSemitones.clamp(
+                      -WarpSettings.maxSemitones,
+                      WarpSettings.maxSemitones,
+                    ),
+                    min: -WarpSettings.maxSemitones,
+                    max: WarpSettings.maxSemitones,
+                    divisions: 24,
+                    display: _semitoneLabel(_warp.effectiveSemitones),
+                    // On tape, pitch is not a control: it follows the speed.
+                    onChanged: _warpMode == WarpMode.tape
+                        ? null
+                        : (v) => _edit(() => _semitones = v.roundToDouble()),
+                    onReset: () => _edit(() => _semitones = 0),
+                  ),
+                  Text(_warpMode.description, style: RecoText.hint),
                   const SizedBox(height: RecoSpace.xl),
                   const Text(
                     'Play lets you hear the selection exactly as it will be saved. '
@@ -528,7 +649,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
                       size: 30,
                     ),
                   ),
-                  if (_scratchMode) ...[
+                  if (_deck != null) ...[
                     const SizedBox(width: RecoSpace.s),
                     _RoundKey(
                       semantics: _capturing
@@ -635,6 +756,142 @@ class _SelectionPainter extends CustomPainter {
       old.fadeIn != fadeIn ||
       old.fadeOut != fadeOut ||
       old.length != length;
+}
+
+/// The performance decks of the editor.
+enum _Deck { scratch, tape }
+
+/// One of the two deck tabs. Filled with its colour while its deck is open.
+class _TabKey extends StatelessWidget {
+  const _TabKey({
+    required this.label,
+    required this.detail,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final String detail;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: label,
+    child: GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 52,
+        padding: const EdgeInsets.symmetric(horizontal: RecoSpace.m),
+        decoration: BoxDecoration(
+          color: selected ? color : RecoColors.panel,
+          // A coloured edge tells the two tabs apart while both are closed.
+          border: Border(
+            left: BorderSide(color: color, width: 4),
+            top: BorderSide(color: selected ? color : RecoColors.line),
+            right: BorderSide(color: selected ? color : RecoColors.line),
+            bottom: BorderSide(color: selected ? color : RecoColors.line),
+          ),
+        ),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: Text(
+                label,
+                style: RecoText.key.copyWith(
+                  color: selected ? Colors.black : RecoColors.white,
+                ),
+              ),
+            ),
+            const SizedBox(width: RecoSpace.s),
+            Expanded(
+              child: ExcludeSemantics(
+                child: Text(
+                  detail,
+                  textAlign: TextAlign.right,
+                  overflow: TextOverflow.ellipsis,
+                  style: RecoText.label.copyWith(
+                    color: selected ? Colors.black87 : RecoColors.grey,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// A labelled slider with its value on the right. Tapping the value resets it.
+class _ValueSlider extends StatelessWidget {
+  const _ValueSlider({
+    required this.label,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.display,
+    required this.onChanged,
+    required this.onReset,
+  });
+
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final String display;
+  final ValueChanged<double>? onChanged;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      SizedBox(width: 64, child: Text(label, style: RecoText.label)),
+      Expanded(
+        child: Semantics(
+          label: label,
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            divisions: divisions,
+            onChanged: onChanged,
+          ),
+        ),
+      ),
+      Semantics(
+        button: true,
+        label: 'Reset $label',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onChanged == null ? null : onReset,
+          child: SizedBox(
+            width: 56,
+            height: 44,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ExcludeSemantics(
+                child: Text(
+                  display,
+                  style: RecoText.value.copyWith(
+                    color: onChanged == null
+                        ? RecoColors.grey
+                        : RecoColors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 class _Readout extends StatelessWidget {
@@ -759,33 +1016,35 @@ class _SwitchKey extends StatelessWidget {
   );
 }
 
-/// One of the mutually exclusive tape preset keys.
-class _PresetKey extends StatelessWidget {
-  const _PresetKey({
+/// One key of a row of mutually exclusive choices.
+class _ChoiceKey extends StatelessWidget {
+  const _ChoiceKey({
     required this.label,
+    required this.semantics,
     required this.selected,
+    required this.color,
     required this.onTap,
   });
 
   final String label;
+  final String semantics;
   final bool selected;
+  final Color color;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
     selected: selected,
-    label: 'Tape $label',
+    label: semantics,
     child: GestureDetector(
       onTap: onTap,
       child: Container(
         height: 48,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? RecoColors.warm : RecoColors.panel,
-          border: Border.all(
-            color: selected ? RecoColors.warm : RecoColors.line,
-          ),
+          color: selected ? color : RecoColors.panel,
+          border: Border.all(color: selected ? color : RecoColors.line),
         ),
         child: ExcludeSemantics(
           child: Text(
@@ -919,4 +1178,12 @@ class _ActionKey extends StatelessWidget {
       ),
     );
   }
+}
+
+String _semitoneLabel(double semitones) {
+  final rounded = (semitones * 10).round() / 10;
+  final text = rounded == rounded.roundToDouble()
+      ? rounded.round().toString()
+      : rounded.toStringAsFixed(1);
+  return '${rounded > 0 ? '+' : ''}$text st';
 }

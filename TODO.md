@@ -28,7 +28,14 @@
 - [x] Editor: scratch mode with a jog wheel (native sample player), record the scratch as a new take
 - [x] UI pass: sentence-case type scale, 4 px spacing grid, record block red only while recording, pause inside the record key, blue solo
 - [ ] Editor: zoom on the waveform, tap to seek, progress for long takes
-- [ ] Scratch: tune the feel on real phones (latency, platter mass), multi-channel takes, tape delay
+- [x] Scratch quality: band-limited (sinc) interpolation, glide between touch events, bit-exact normal playback
+- [x] Editor: Scratch and Tape deck tabs; windable cassette; both can be recorded as a new take
+- [x] Editor: speed and pitch with three warp modes (Tape, Beats, Tones)
+- [x] Bundled fonts (Inter, IBM Plex Sans, JetBrains Mono) and a font choice in Settings
+- [x] REC + mark wordmark on the record screen
+- [ ] Launcher icon from the chosen logo variant
+- [ ] Decks: tune the feel on real phones (latency, platter and reel mass), multi-channel takes, tape delay
+- [ ] Warp: phase-vocoder mode for large stretches; live speed / pitch on the deck
 - [ ] Bundle a typeface (e.g. Inter + JetBrains Mono) instead of the system fonts
 - [x] Tape effect, offline: SUBTLE / WARM / LO-FI presets (saturation, head bump, wow and flutter, high cut, hiss)
 - [ ] Tape: tune presets by ear on real recordings; user-adjustable amount
