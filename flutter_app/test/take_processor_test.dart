@@ -157,4 +157,39 @@ void main() {
       expect((await WavInfo.read(File(source.filePaths.single)))!.frames, 1000);
     },
   );
+
+  test(
+    'preview renders a playable file without touching the library',
+    () async {
+      final takes = TakeRepository(dir);
+      final srcDir = Directory('${dir.path}/REC_0001')..createSync();
+      await _writeConstant(srcDir, 'REC_0001.wav', 1000, 0.5);
+      final source = Take(
+        dir: srcDir.path,
+        name: 'Interview',
+        createdAt: DateTime(2026),
+        sampleRate: _rate,
+        bitDepth: 16,
+        channels: 1,
+        frames: 1000,
+        files: ['REC_0001.wav'],
+      );
+      await takes.add(source);
+
+      // As in the app: previews live outside the recordings folder.
+      final previewDir = await Directory.systemTemp.createTemp('reco_preview');
+      addTearDown(() => previewDir.delete(recursive: true));
+
+      final path = await takes.renderPreview(
+        source,
+        const ProcessParams(startFrame: 100, endFrame: 400, normalize: true),
+        previewDir,
+      );
+
+      expect((await WavInfo.read(File(path)))!.frames, 300);
+      expect(takes.takes, hasLength(1));
+      await takes.refresh();
+      expect(takes.takes, hasLength(1)); // nothing leaked into the recordings
+    },
+  );
 }

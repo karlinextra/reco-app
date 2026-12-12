@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../data/take.dart';
 import '../data/take_processor.dart';
@@ -39,6 +41,11 @@ class _ProcessScreenState extends State<ProcessScreen> {
   TapePreset _tape = TapePreset.off;
   bool _saving = false;
 
+  // Rendered preview: which settings it was made from, and where it lives.
+  bool _rendering = false;
+  Object? _previewKey;
+  Directory? _previewDirCache;
+
   Take get _take => widget.take;
   double get _totalSeconds => _take.frames / _take.sampleRate;
   double get _selectionSeconds => (_end - _start) * _totalSeconds;
@@ -70,11 +77,9 @@ class _ProcessScreenState extends State<ProcessScreen> {
   void dispose() {
     _stateSub?.cancel();
     _player.dispose();
+    _previewDirCache?.delete(recursive: true).ignore();
     super.dispose();
   }
-
-  Duration _at(double fraction) =>
-      Duration(microseconds: (fraction * _totalSeconds * 1e6).round());
 
   /// Moves whichever handle is closer to the finger.
   void _dragTo(double fraction) {
@@ -94,36 +99,67 @@ class _ProcessScreenState extends State<ProcessScreen> {
 
   double get _fadeLimit => (_selectionSeconds / 2).clamp(0.0, _maxFadeSeconds);
 
+  ProcessParams get _params {
+    final rate = _take.sampleRate;
+    return ProcessParams(
+      startFrame: (_start * _take.frames).round(),
+      endFrame: (_end * _take.frames).round(),
+      fadeInFrames: (_fadeInSeconds * rate).round(),
+      fadeOutFrames: (_fadeOutSeconds * rate).round(),
+      normalize: _normalize,
+      tape: _tape,
+    );
+  }
+
+  /// Identifies the current settings, to know when a rendered preview is stale.
+  Object get _paramsKey =>
+      (_start, _end, _fadeInSeconds, _fadeOutSeconds, _normalize, _tape);
+
+  /// Every change to the settings goes through here: what is playing no
+  /// longer matches the screen, so it stops.
+  void _edit(VoidCallback change) {
+    _player.stop();
+    setState(change);
+  }
+
+  Future<Directory> _previewDir() async => _previewDirCache ??= Directory(
+    '${(await getTemporaryDirectory()).path}/reco_preview',
+  );
+
+  /// Plays the selection exactly as it would be saved. The result is rendered
+  /// to a temporary file first and reused until a setting changes.
   Future<void> _togglePreview() async {
+    if (_rendering) return;
     try {
       if (_player.playing) {
         await _player.pause();
         return;
       }
-      await _player.setFilePath(_take.filePaths.first);
-      await _player.setClip(start: _at(_start), end: _at(_end));
+      final key = _paramsKey;
+      if (key != _previewKey) {
+        setState(() => _rendering = true);
+        final dir = await _previewDir();
+        if (await dir.exists()) await dir.delete(recursive: true);
+        final path = await widget.takes.renderPreview(_take, _params, dir);
+        if (!mounted) return;
+        // Settings moved while rendering: this file is already out of date.
+        if (key != _paramsKey) return;
+        await _player.setFilePath(path);
+        _previewKey = key;
+      }
       _player.play();
     } catch (e) {
       _toast('Cannot play this take: $e');
+    } finally {
+      if (mounted) setState(() => _rendering = false);
     }
   }
 
   Future<void> _save() async {
     await _player.stop();
     setState(() => _saving = true);
-    final rate = _take.sampleRate;
     try {
-      final result = await widget.takes.createProcessed(
-        _take,
-        ProcessParams(
-          startFrame: (_start * _take.frames).round(),
-          endFrame: (_end * _take.frames).round(),
-          fadeInFrames: (_fadeInSeconds * rate).round(),
-          fadeOutFrames: (_fadeOutSeconds * rate).round(),
-          normalize: _normalize,
-          tape: _tape,
-        ),
-      );
+      final result = await widget.takes.createProcessed(_take, _params);
       if (mounted) Navigator.pop(context, result);
     } catch (e) {
       if (mounted) setState(() => _saving = false);
@@ -243,13 +279,13 @@ class _ProcessScreenState extends State<ProcessScreen> {
                     label: 'FADE IN',
                     seconds: _fadeInSeconds,
                     max: _fadeLimit,
-                    onChanged: (v) => setState(() => _fadeInSeconds = v),
+                    onChanged: (v) => _edit(() => _fadeInSeconds = v),
                   ),
                   _FadeSlider(
                     label: 'FADE OUT',
                     seconds: _fadeOutSeconds,
                     max: _fadeLimit,
-                    onChanged: (v) => setState(() => _fadeOutSeconds = v),
+                    onChanged: (v) => _edit(() => _fadeOutSeconds = v),
                   ),
                   const SizedBox(height: 12),
                   Semantics(
@@ -257,7 +293,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
                     toggled: _normalize,
                     label: 'Normalize',
                     child: GestureDetector(
-                      onTap: () => setState(() => _normalize = !_normalize),
+                      onTap: () => _edit(() => _normalize = !_normalize),
                       child: Container(
                         height: 52,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -310,7 +346,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
                           child: _PresetKey(
                             label: preset.label,
                             selected: _tape == preset,
-                            onTap: () => setState(() => _tape = preset),
+                            onTap: () => _edit(() => _tape = preset),
                           ),
                         ),
                       ],
@@ -326,7 +362,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Preview plays the selection without tape, fades or normalisation. '
+                    'Preview plays the selection exactly as it will be saved. '
                     'Saving creates a new take and keeps the original.',
                     style: TextStyle(fontSize: 12, color: RecoColors.grey),
                   ),
@@ -339,7 +375,12 @@ class _ProcessScreenState extends State<ProcessScreen> {
                 children: [
                   Expanded(
                     child: _ActionKey(
-                      label: _player.playing ? 'PAUSE' : 'PREVIEW',
+                      label: _rendering
+                          ? 'WAIT…'
+                          : _player.playing
+                          ? 'PAUSE'
+                          : 'PREVIEW',
+                      busy: _rendering,
                       icon: _player.playing ? Icons.pause : Icons.play_arrow,
                       onTap: _saving ? null : _togglePreview,
                     ),

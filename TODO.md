@@ -24,9 +24,10 @@
 ## Next — product
 
 - [ ] Final application ID, app icon, release signing
-- [ ] Process: preview with fades and normalisation applied, zoom on the waveform, progress for long takes
+- [x] Process: preview plays the rendered result (tape, fades, normalise applied)
+- [ ] Process: zoom on the waveform, progress for long takes, preview only a window of long selections
 - [x] Tape effect, offline: SUBTLE / WARM / LO-FI presets (saturation, head bump, wow and flutter, high cut, hiss)
-- [ ] Tape: tune presets by ear on real recordings; audible preview before saving; user-adjustable amount
+- [ ] Tape: tune presets by ear on real recordings; user-adjustable amount
 - [ ] Export to FLAC and AAC (MediaCodec)
 - [ ] Markers during recording
 - [ ] Input monitoring through headphones (off by default — feedback risk)

@@ -156,6 +156,26 @@ class TakeRepository extends ChangeNotifier {
     }
   }
 
+  /// Renders [source] with [params] into [into] for auditioning and returns
+  /// the file to play. Nothing is added to the library. A split take renders
+  /// every file, so the normalisation gain matches what saving will produce,
+  /// and the first channel is the one returned.
+  Future<String> renderPreview(
+    Take source,
+    ProcessParams params,
+    Directory into,
+  ) async {
+    await into.create(recursive: true);
+    // A fresh name per render: players cache by path.
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final out = [
+      for (var i = 0; i < source.files.length; i++)
+        '${into.path}/preview_${stamp}_$i.wav',
+    ];
+    await _render(source.filePaths, out, params);
+    return out.first;
+  }
+
   // Static so the closure sent to the isolate captures only plain data.
   static Future<ProcessResult> _render(
     List<String> src,

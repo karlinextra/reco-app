@@ -129,7 +129,7 @@ the kept region across *all* files of the take and applies one gain to all of
 them, so the balance between the mono files of a split take is preserved.
 
 Doing this in Dart keeps it unit-testable without a device. If processing
-grows real-time needs (live preview of effects, the tape effect), that part
+grows real-time needs (effects that follow a control while it moves), that part
 moves into the native core behind new `reco_*` functions.
 
 ### Tape effect
@@ -145,3 +145,13 @@ measuring pass: with normalise on the result lands at −1 dBFS as usual, with
 normalise off it is only turned down if it would otherwise clip. The wobble is
 a function of the frame position, so all channels and all files of a split
 take drift together; the hiss is seeded per file and independent per channel.
+
+### Preview
+
+The Process screen auditions exactly what saving would write: PREVIEW runs the
+same `renderProcessed` into `<cache>/reco_preview/` and plays that file. The
+render is reused until a setting changes (any change also stops playback) and
+the folder is deleted when the screen closes. The preview folder lives in the
+app cache on purpose — inside `Recordings/` it would be picked up as a crashed
+take and "recovered". Cost: the whole selection is rendered before the first
+sound, so a long selection means a wait.
