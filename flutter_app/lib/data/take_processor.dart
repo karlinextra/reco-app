@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'take.dart';
+import 'tape_effect.dart';
 
 /// What to do to a take. Frames are counted from the start of the source.
 class ProcessParams {
@@ -12,6 +13,7 @@ class ProcessParams {
     this.fadeInFrames = 0,
     this.fadeOutFrames = 0,
     this.normalize = false,
+    this.tape = TapePreset.off,
   });
 
   /// Kept region: [startFrame, endFrame).
@@ -22,6 +24,9 @@ class ProcessParams {
 
   /// Raise (or lower) the loudest peak of the kept region to [normalizeTargetDb].
   final bool normalize;
+
+  /// Tape colour, applied after the crop and before normalisation and fades.
+  final TapePreset tape;
 
   /// Just below full scale, so later lossy encoding does not clip.
   static const normalizeTargetDb = -1.0;
@@ -39,7 +44,7 @@ const _chunkFrames = 32768;
 const _peakBuckets = 300;
 
 /// Renders [sources] (the WAV files of one take) into [destinations] with
-/// crop, fades and normalisation applied. The sources are never modified.
+/// crop, tape colour, normalisation and fades applied. The sources are never modified.
 ///
 /// All files get the same gain so the balance between channels of a
 /// split-mono take is preserved. Runs file IO and sample maths in the calling
@@ -61,19 +66,44 @@ Future<ProcessResult> renderProcessed(
   final frames = end - start;
   if (frames == 0) throw ArgumentError('The selection is empty');
 
+  TapeProcessor? makeTape(int file) {
+    final settings = params.tape.settings;
+    return settings == null
+        ? null
+        : TapeProcessor(
+            settings,
+            infos[file].sampleRate,
+            infos[file].channels,
+            seed: file,
+          );
+  }
+
+  // Measuring pass. Needed for normalisation, and with tape also to keep the
+  // head bump and hiss from pushing the result past full scale. The tape
+  // processor is deterministic, so this pass sees what the next one writes.
   var gain = 1.0;
-  if (params.normalize) {
+  final tapeOn = params.tape != TapePreset.off;
+  if (params.normalize || tapeOn) {
     var peak = 0.0;
     for (var i = 0; i < sources.length; i++) {
-      await _forEachChunk(sources[i], infos[i], start, frames, (samples, _) {
+      final tape = makeTape(i);
+      await _forEachChunk(sources[i], infos[i], start, frames, (
+        samples,
+        first,
+      ) {
+        tape?.process(samples, first);
         for (final s in samples) {
           peak = math.max(peak, s.abs());
         }
       });
     }
-    // Pure silence stays silence instead of being multiplied by infinity.
-    if (peak > 0) {
-      gain = math.pow(10, ProcessParams.normalizeTargetDb / 20) / peak;
+    if (params.normalize) {
+      // Pure silence stays silence instead of being multiplied by infinity.
+      if (peak > 0) {
+        gain = math.pow(10, ProcessParams.normalizeTargetDb / 20) / peak;
+      }
+    } else if (peak > 1) {
+      gain = 1 / peak;
     }
   }
 
@@ -89,6 +119,7 @@ Future<ProcessResult> renderProcessed(
   final peaks = List<double>.filled(math.min(_peakBuckets, frames), 0);
   for (var i = 0; i < sources.length; i++) {
     final info = infos[i];
+    final tape = makeTape(i);
     final out = await File(destinations[i]).open(mode: FileMode.write);
     try {
       await out.writeFrom(
@@ -98,6 +129,7 @@ Future<ProcessResult> renderProcessed(
         samples,
         first,
       ) async {
+        tape?.process(samples, first);
         final channels = info.channels;
         for (var f = 0; f < samples.length ~/ channels; f++) {
           final pos = first + f;

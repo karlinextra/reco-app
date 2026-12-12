@@ -16,7 +16,9 @@ small C++ audio core built with [Oboe](https://github.com/google/oboe).
 - Process screen: crop, fade in / out and normalise a take; the result is saved
   as a new take and the original is kept.
 
-The tape effect, EQ and export to compressed formats are not built yet — see
+- Tape colour on the Process screen: SUBTLE, WARM and LO-FI presets.
+
+EQ and export to compressed formats are not built yet — see
 [`TODO.md`](TODO.md).
 
 ## Build

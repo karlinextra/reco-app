@@ -13,7 +13,7 @@ messages and docs in this repo are in English.
 flutter_app/            Flutter project (the only thing you build)
   lib/audio/            AudioEngine interface, FFI bindings, fake engine, platform bridge
   lib/state/            RecorderController (all recording logic), Meters
-  lib/data/             Take + take.json, TakeRepository, AppSettings, take_processor (offline edits)
+  lib/data/             Take + take.json, TakeRepository, AppSettings, take_processor (offline edits), tape_effect (tape DSP)
   lib/screens/          record / library / process / settings
   lib/widgets/          SegmentMeter, WaveformView
   android/app/          Gradle config, MainActivity.kt, RecordingService.kt
@@ -98,8 +98,13 @@ Project subagents live in `.claude/agents/`: `native-audio` (C++ core),
 
 ## Offline processing
 
-`lib/data/take_processor.dart` edits takes in pure Dart (crop, fades,
+`lib/data/take_processor.dart` edits takes in pure Dart (crop, tape, fades,
 normalise), streamed in chunks inside `Isolate.run`. It never modifies the
 source: `TakeRepository.createProcessed` writes a new take. Its WAV header and
 sample scaling must stay identical to `native_audio/src/wav_writer.cpp`. Unlike
 the native core, this code is fully covered by `flutter test` — keep it so.
+
+`lib/data/tape_effect.dart` holds the tape presets and `TapeProcessor`. It must
+stay deterministic (seeded noise, wobble driven by the frame position): the
+renderer runs it twice — once to measure the peak, once to write — and both
+passes have to produce the same samples.

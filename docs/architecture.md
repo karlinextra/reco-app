@@ -131,3 +131,17 @@ them, so the balance between the mono files of a split take is preserved.
 Doing this in Dart keeps it unit-testable without a device. If processing
 grows real-time needs (live preview of effects, the tape effect), that part
 moves into the native core behind new `reco_*` functions.
+
+### Tape effect
+
+`tape_effect.dart` is one more stage of the same offline render, placed after
+the crop and before the gain and fades. Per sample: tanh saturation → low
+"head bump" → a delay line whose length wobbles at 0.6 Hz (wow) and 6.5 Hz
+(flutter) → two-stage high cut → filtered hiss. The three presets only differ
+in the numbers in `TapeSettings`.
+
+Tape can raise the peak (bump, hiss), so a render with tape always does the
+measuring pass: with normalise on the result lands at −1 dBFS as usual, with
+normalise off it is only turned down if it would otherwise clip. The wobble is
+a function of the frame position, so all channels and all files of a split
+take drift together; the hiss is seeded per file and independent per channel.

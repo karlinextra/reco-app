@@ -5,11 +5,12 @@ import 'package:just_audio/just_audio.dart';
 
 import '../data/take.dart';
 import '../data/take_processor.dart';
+import '../data/tape_effect.dart';
 import '../data/take_repository.dart';
 import '../theme.dart';
 import '../widgets/waveform.dart';
 
-/// Non-destructive editor for one take: crop, fade in / out, normalise.
+/// Non-destructive editor for one take: crop, tape colour, fades, normalise.
 /// Saving renders a new take; the original stays in the library.
 class ProcessScreen extends StatefulWidget {
   const ProcessScreen({super.key, required this.take, required this.takes});
@@ -35,6 +36,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
   double _fadeInSeconds = 0;
   double _fadeOutSeconds = 0;
   bool _normalize = false;
+  TapePreset _tape = TapePreset.off;
   bool _saving = false;
 
   Take get _take => widget.take;
@@ -49,7 +51,8 @@ class _ProcessScreenState extends State<ProcessScreen> {
       _end < 1 ||
       _fadeInSeconds > 0 ||
       _fadeOutSeconds > 0 ||
-      _normalize;
+      _normalize ||
+      _tape != TapePreset.off;
 
   @override
   void initState() {
@@ -118,6 +121,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
           fadeInFrames: (_fadeInSeconds * rate).round(),
           fadeOutFrames: (_fadeOutSeconds * rate).round(),
           normalize: _normalize,
+          tape: _tape,
         ),
       );
       if (mounted) Navigator.pop(context, result);
@@ -294,9 +298,35 @@ class _ProcessScreenState extends State<ProcessScreen> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 20),
+                  const Text('TAPE', style: monoLabel),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final preset in TapePreset.values) ...[
+                        if (preset != TapePreset.values.first)
+                          const SizedBox(width: 6),
+                        Expanded(
+                          child: _PresetKey(
+                            label: preset.label,
+                            selected: _tape == preset,
+                            onTap: () => setState(() => _tape = preset),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _tape.description,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: RecoColors.grey,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   const Text(
-                    'Preview plays the selection without fades or normalisation. '
+                    'Preview plays the selection without tape, fades or normalisation. '
                     'Saving creates a new take and keeps the original.',
                     style: TextStyle(fontSize: 12, color: RecoColors.grey),
                   ),
@@ -394,6 +424,47 @@ class _SelectionPainter extends CustomPainter {
       old.end != end ||
       old.fadeIn != fadeIn ||
       old.fadeOut != fadeOut;
+}
+
+/// One of the mutually exclusive tape preset keys.
+class _PresetKey extends StatelessWidget {
+  const _PresetKey({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: 'Tape $label',
+    child: GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 48,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? RecoColors.warm : RecoColors.panel,
+          border: Border.all(
+            color: selected ? RecoColors.warm : RecoColors.line,
+          ),
+        ),
+        child: ExcludeSemantics(
+          child: Text(
+            label,
+            style: monoLabel.copyWith(
+              color: selected ? Colors.black : RecoColors.white,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Readout extends StatelessWidget {
