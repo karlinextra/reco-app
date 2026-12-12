@@ -1,9 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// The Reco mark: a red record lamp with a narrow four-pointed star in it.
-/// Doubles as the letter O of the wordmark.
+/// The Reco mark: a glowing red record lamp crossed by a star of two thin
+/// needles. Doubles as the letter O of the wordmark.
+///
+/// The launcher icon draws the same shape; keep
+/// android/app/src/main/res/drawable/ic_launcher_foreground.xml in step.
 class RecoMark extends StatelessWidget {
   const RecoMark({super.key, this.size = 22});
   final double size;
@@ -16,30 +21,80 @@ class RecoMark extends StatelessWidget {
 class _MarkPainter extends CustomPainter {
   const _MarkPainter();
 
-  // Star geometry as fractions of the circle radius: long thin points on the
-  // axes, a tight waist on the diagonals.
-  static const _tip = 0.80;
-  static const _waist = 0.085;
+  // Geometry as fractions of the lamp's radius.
+  /// The vertical needle leans to the right; the horizontal one stays level.
+  static const _tilt = 18 * math.pi / 180;
+
+  /// The needles cross above the centre of the lamp.
+  static const _raise = 5 / 30;
+
+  /// Half-width of the needles where they cross, and the size of the small
+  /// fillet in each inner corner.
+  static const _waist = 1 / 30;
+  static const _fillet = 4 / 30;
+
+  // The glow: white at the crossing, fading through the lamp's red to a
+  // deeper red at the rim.
+  static const _glow = [
+    Colors.white,
+    Color(0xFFFFE1E1),
+    Color(0xFFFF5A5C),
+    Color(0xFFD81F2A),
+  ];
+  static const _glowStops = [0.0, 0.1, 0.5, 1.0];
 
   @override
   void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
+    final centre = size.center(Offset.zero);
     final r = size.shortestSide / 2;
-    canvas.drawCircle(c, r, Paint()..color = RecoColors.red);
+    final cross = centre + Offset(_raise * math.tan(_tilt), -_raise) * r;
 
-    final t = r * _tip;
-    final w = r * _waist;
-    final star = Path()
-      ..moveTo(c.dx, c.dy - t)
-      ..lineTo(c.dx + w, c.dy - w)
-      ..lineTo(c.dx + t, c.dy)
-      ..lineTo(c.dx + w, c.dy + w)
-      ..lineTo(c.dx, c.dy + t)
-      ..lineTo(c.dx - w, c.dy + w)
-      ..lineTo(c.dx - t, c.dy)
-      ..lineTo(c.dx - w, c.dy - w)
-      ..close();
-    canvas.drawPath(star, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      centre,
+      r,
+      Paint()
+        ..shader = RadialGradient(
+          colors: _glow,
+          stops: _glowStops,
+          focal: Alignment(
+            (cross.dx - centre.dx) / r,
+            (cross.dy - centre.dy) / r,
+          ),
+        ).createShader(Rect.fromCircle(center: centre, radius: r)),
+    );
+
+    // Where a ray from the crossing in direction [u] meets the rim.
+    Offset rim(Offset u) {
+      final c = cross - centre;
+      final b = c.dx * u.dx + c.dy * u.dy;
+      final s = -b + math.sqrt(b * b - c.distanceSquared + r * r);
+      return cross + u * s;
+    }
+
+    Offset unit(Offset v) => v / v.distance;
+
+    final up = Offset(math.sin(_tilt), -math.cos(_tilt));
+    final tips = [
+      rim(up),
+      rim(const Offset(1, 0)),
+      rim(-up),
+      rim(const Offset(-1, 0)),
+    ];
+    final star = Path()..moveTo(tips[0].dx, tips[0].dy);
+    for (var i = 0; i < tips.length; i++) {
+      final a = tips[i];
+      final b = tips[(i + 1) % tips.length];
+      // The inner corner between two neighbouring needles, slightly rounded.
+      final corner =
+          cross + unit(unit(a - cross) + unit(b - cross)) * (_waist * r);
+      final from = corner + unit(a - corner) * (_fillet * r);
+      final to = corner + unit(b - corner) * (_fillet * r);
+      star
+        ..lineTo(from.dx, from.dy)
+        ..quadraticBezierTo(corner.dx, corner.dy, to.dx, to.dy)
+        ..lineTo(b.dx, b.dy);
+    }
+    canvas.drawPath(star..close(), Paint()..color = Colors.white);
   }
 
   @override
@@ -68,8 +123,8 @@ class RecoWordmark extends StatelessWidget {
               color: RecoColors.white,
             ),
           ),
-          SizedBox(width: height * 0.12),
-          RecoMark(size: height * 0.82),
+          SizedBox(width: height * 0.1),
+          RecoMark(size: height * 0.9),
         ],
       ),
     ),

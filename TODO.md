@@ -33,7 +33,7 @@
 - [x] Editor: speed and pitch with three warp modes (Tape, Beats, Tones)
 - [x] Bundled fonts (Inter, IBM Plex Sans, JetBrains Mono) and a font choice in Settings
 - [x] REC + mark wordmark on the record screen
-- [ ] Launcher icon from the chosen logo variant
+- [x] Logo: glowing lamp with a needle star; adaptive launcher icon from the same geometry
 - [ ] Decks: tune the feel on real phones (latency, platter and reel mass), multi-channel takes, tape delay
 - [ ] Warp: phase-vocoder mode for large stretches; live speed / pitch on the deck
 - [ ] Bundle a typeface (e.g. Inter + JetBrains Mono) instead of the system fonts

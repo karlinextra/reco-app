@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Reco mark, same geometry as lib/widgets/reco_mark.dart (lamp radius
+     30, needles crossing at 1.62, -5). The lamp is 60 of the 108 dp canvas,
+     inside the 66 dp zone every launcher mask keeps. Vector drawables have no
+     focal point for radial gradients, so the glow is centred on the crossing
+     with a radius that reaches the far rim. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="54" android:translateY="54">
+        <path android:pathData="M-30,0 A30,30 0 1,0 30,0 A30,30 0 1,0 -30,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="1.62"
+                    android:centerY="-5"
+                    android:gradientRadius="35.3">
+                    <item android:offset="0" android:color="#FFFFFFFF" />
+                    <item android:offset="0.1" android:color="#FFFFE1E1" />
+                    <item android:offset="0.5" android:color="#FFFF5A5C" />
+                    <item android:offset="1" android:color="#FFD81F2A" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M9.27,-28.53 L3.58,-9.42 Q2.43,-5.59 6.43,-5.50 L29.58,-5.00 L6.21,-4.31 Q2.21,-4.19 0.89,-0.42 L-9.27,28.53 L-0.36,-0.59 Q0.82,-4.41 -3.18,-4.49 L-29.58,-5.00 L-2.96,-5.70 Q1.04,-5.81 2.40,-9.57 L9.27,-28.53 Z" />
+    </group>
+</vector>
