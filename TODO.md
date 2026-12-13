@@ -55,3 +55,9 @@
 - [ ] Cloud export (Drive, Dropbox)
 - [ ] iOS (needs a second audio backend; the Dart side already targets `AudioEngine`)
 - [ ] Localisation (ru / en), light theme
+
+## Next up
+
+Planned, not started: a real mixer (several inputs, pan, linked and finer
+faders, add / remove strips, stereo live waveform) and editor tabs without
+scrolling. See `docs/plan-mixer-and-editor-tabs.md`.
