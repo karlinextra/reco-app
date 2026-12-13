@@ -65,15 +65,14 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
-                title: 'Files per take',
+                title: 'What a take holds',
                 hint:
-                    'Mono files are easier to mix in a DAW; a single file is easier to share.',
+                    'The stereo mix is what you hear on the master, ready to share. Separate tracks are one mono file per channel, with its level but without pan, for mixing later.',
                 child: _Choices<FileMode>(
                   values: FileMode.values,
                   selected: settings.fileMode,
-                  label: (m) => m == FileMode.interleaved
-                      ? 'Single WAV'
-                      : 'Mono per channel',
+                  label: (m) =>
+                      m == FileMode.mix ? 'Stereo mix' : 'Separate tracks',
                   onSelected: locked ? null : (v) => settings.fileMode = v,
                 ),
               ),

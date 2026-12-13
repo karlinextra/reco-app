@@ -1,8 +1,11 @@
 # Plan: real mixer, several inputs, editor tabs
 
-Status: **not started.** Written down from the owner's dictated notes
-(2026-12-13). Nothing here is implemented yet. Items marked *decide* need the
-owner's answer before the work starts; items marked *phone only* cannot be
+Status: **implemented** (mixer, several inputs, pan, links, typed dB, stereo
+waveform, editor tabs). Still open: the Digitakt hint, and everything marked
+*phone only*. Written down from the owner's dictated notes
+(2026-12-13). Decided since: the file holds the stereo mix by default; linked
+faders keep their offsets; tabs are Tone, FX, Scratch, Tape. Items marked *decide* needed the
+owner's answer; items marked *phone only* cannot be
 verified on the emulator.
 
 ## What the owner asked for

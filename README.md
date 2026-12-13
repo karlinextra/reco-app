@@ -3,12 +3,13 @@
 A multichannel audio recorder for Android: a Flutter interface on top of a
 small C++ audio core built with [Oboe](https://github.com/google/oboe).
 
-- Records from the built-in microphone or a USB audio interface, as many
-  channels as the device offers.
-- WAV, 16 / 24-bit PCM or 32-bit float, at 44.1 / 48 / 96 kHz; one file per
-  take or one mono file per channel.
-- Per-channel segmented meters with peak hold and clip indication, gain trim,
-  mute and solo; master meter and live waveform.
+- Records from the built-in microphone and USB audio interfaces — several
+  devices at once, mixed on a strip per input channel.
+- WAV, 16 / 24-bit PCM or 32-bit float, at 44.1 / 48 / 96 kHz; a take holds
+  the stereo mix or one mono file per strip.
+- Mixer: segmented meters with peak hold and clip indication, fader (drag,
+  fine mode or a typed dB value), pan, mute and solo per strip; neighbouring
+  faders can be linked; stereo master meter and live waveform.
 - Keeps recording with the screen off (foreground service). A take survives an
   app crash: WAV headers are refreshed every two seconds and orphaned takes are
   recovered into the library.
@@ -18,7 +19,8 @@ small C++ audio core built with [Oboe](https://github.com/google/oboe).
   a jog wheel and a Tape deck with a windable cassette, both recordable.
   Whatever is saved is stored
   as a new take and the original is kept.
-- Tape colour in the Tape deck: Subtle, Warm and Lo-fi presets.
+- Tape colour (FX tab): Subtle, Warm and Lo-fi presets. The editor is four
+  tabs on one page that never scrolls.
 - Choice of typeface in Settings (Inter, IBM Plex Sans, JetBrains Mono, system).
 
 

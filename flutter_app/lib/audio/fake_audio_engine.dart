@@ -4,61 +4,118 @@ import 'audio_engine.dart';
 
 /// In-memory engine for widget tests and for running the UI on platforms
 /// without the native core. Produces moving levels and writes no files.
+/// It remembers what the controller set, so tests can check it.
 class FakeAudioEngine implements AudioEngine {
   EngineState _state = EngineState.closed;
-  int _channels = 0;
   int _rate = 0;
   int _frames = 0;
   double _phase = 0;
-  final _muted = <int>{};
+
+  /// Channel count per open source slot.
+  final sources = <int, int>{};
+
+  /// Device id per open source slot.
+  final sourceDevices = <int, int>{};
+  int stripCount = 0;
+  final stripSource = List.filled(AudioEngine.maxStrips, 0);
+  final stripChannel = List.filled(AudioEngine.maxStrips, 0);
+  final gainDb = List.filled(AudioEngine.maxStrips, 0.0);
+  final pan = List.filled(AudioEngine.maxStrips, 0.0);
+  final muted = List.filled(AudioEngine.maxStrips, false);
+  final soloed = List.filled(AudioEngine.maxStrips, false);
+
+  /// Set by a test to simulate an unplugged device (see [lostSources]).
+  @override
+  int lostSources = 0;
+  FileMode? lastFileMode;
 
   @override
-  bool open({
+  bool openSource({
+    required int slot,
     required int deviceId,
     required int sampleRate,
     required int channelCount,
   }) {
-    _channels = channelCount;
-    _rate = sampleRate > 0 ? sampleRate : 48000;
-    _state = EngineState.ready;
+    if (slot == 0) {
+      sources.clear();
+      sourceDevices.clear();
+      lostSources = 0;
+      _rate = sampleRate > 0 ? sampleRate : 48000;
+      _state = EngineState.ready;
+    } else if (_state == EngineState.closed) {
+      return false;
+    }
+    sources[slot] = channelCount;
+    sourceDevices[slot] = deviceId;
     return true;
   }
 
   @override
-  void close() => _state = EngineState.closed;
+  void closeSource(int slot) {
+    if (slot > 0) {
+      sources.remove(slot);
+      sourceDevices.remove(slot);
+      lostSources &= ~(1 << slot);
+    }
+  }
+
+  @override
+  void close() {
+    sources.clear();
+    sourceDevices.clear();
+    _state = EngineState.closed;
+  }
 
   @override
   EngineState get state => _state;
 
   @override
-  int get channelCount => _state == EngineState.closed ? 0 : _channels;
+  int sourceChannels(int slot) => sources[slot] ?? 0;
 
   @override
   int get sampleRate => _state == EngineState.closed ? 0 : _rate;
 
   @override
-  bool get streamLost => false;
+  void setStripCount(int count) => stripCount = count;
 
   @override
-  void setGainDb(int channel, double gainDb) {}
+  void setStripInput(int strip, {required int source, required int channel}) {
+    stripSource[strip] = source;
+    stripChannel[strip] = channel;
+  }
 
   @override
-  void setMute(int channel, bool muted) =>
-      muted ? _muted.add(channel) : _muted.remove(channel);
+  void setGainDb(int strip, double db) => gainDb[strip] = db;
 
   @override
-  void setSolo(int channel, bool solo) {}
+  void setPan(int strip, double value) => pan[strip] = value;
+
+  @override
+  void setMute(int strip, bool value) => muted[strip] = value;
+
+  @override
+  void setSolo(int strip, bool value) => soloed[strip] = value;
 
   @override
   LevelFrame readLevels() {
     _phase += 0.15;
     if (_state == EngineState.recording) _frames += _rate ~/ 30;
+    final peaks = List.generate(
+      stripCount,
+      (i) => muted[i] || !sources.containsKey(stripSource[i])
+          ? 0.0
+          : 0.3 + 0.25 * sin(_phase + i),
+    );
+    var left = 0.0, right = 0.0;
+    for (var i = 0; i < stripCount; i++) {
+      final angle = (pan[i] + 1) * pi / 4;
+      left = max(left, peaks[i] * cos(angle));
+      right = max(right, peaks[i] * sin(angle));
+    }
     return LevelFrame(
-      List.generate(
-        _channels,
-        (i) => _muted.contains(i) ? 0.0 : 0.3 + 0.25 * sin(_phase + i),
-      ),
-      List.filled(_channels, false),
+      peaks,
+      List.filled(stripCount, false),
+      masterPeaks: [left, right],
     );
   }
 
@@ -70,6 +127,7 @@ class FakeAudioEngine implements AudioEngine {
     required FileMode fileMode,
   }) {
     if (_state != EngineState.ready) return false;
+    lastFileMode = fileMode;
     _frames = 0;
     _state = EngineState.recording;
     return true;

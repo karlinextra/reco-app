@@ -36,7 +36,7 @@ void main() {
     final (controller, takes, dir) = await _setUp();
     await controller.init();
     expect(controller.status, RecorderStatus.ready);
-    expect(controller.channels, hasLength(2));
+    expect(controller.strips, hasLength(2));
     expect(controller.takeName, 'REC_0001');
 
     await controller.startRecording();
@@ -117,8 +117,8 @@ void main() {
 
     expect(find.text('READY'), findsOneWidget);
     expect(find.text('REC_0001'), findsOneWidget);
-    expect(find.text('L'), findsOneWidget);
-    expect(find.text('R'), findsOneWidget);
+    expect(find.text('In 1'), findsOneWidget);
+    expect(find.text('In 2'), findsOneWidget);
     expect(find.bySemanticsLabel('Start recording'), findsOneWidget);
 
     await tester.tap(find.text('Library'));

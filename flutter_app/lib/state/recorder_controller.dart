@@ -20,13 +20,34 @@ enum RecorderStatus {
 
 enum PermissionOutcome { granted, denied, blocked }
 
-/// UI-side state of one input channel. The engine holds the same values.
+/// UI-side state of one mixer strip. The engine holds the same values.
 class ChannelStrip {
-  ChannelStrip(this.name);
-  final String name;
+  ChannelStrip({required this.source, required this.channel, this.pan = 0});
+
+  /// Slot of the source this strip listens to; [noSource] when its device
+  /// went away.
+  int source;
+
+  /// Channel of that source, from 0.
+  int channel;
   double gainDb = 0;
+
+  /// -1 = left, 0 = centre, 1 = right.
+  double pan;
   bool mute = false;
   bool solo = false;
+
+  /// Linked with the next strip: their faders, mute and solo move together.
+  bool linkNext = false;
+
+  static const noSource = -1;
+}
+
+/// One entry of a strip's input menu: a channel of a connected device.
+class StripInputChoice {
+  const StripInputChoice(this.device, this.channel);
+  final InputDevice device;
+  final int channel;
 }
 
 /// Meter values refreshed ~30 times a second. Kept apart from
@@ -41,20 +62,30 @@ class Meters extends ChangeNotifier {
   List<double> holdDb = [];
   List<bool> clip = [];
   double masterDb = minDb;
-  final List<double> waveform = List.filled(waveformPoints, 0, growable: true);
 
-  void _resize(int channels) {
-    levelDb = List.filled(channels, minDb);
-    holdDb = List.filled(channels, minDb);
-    clip = List.filled(channels, false);
-    masterDb = minDb;
+  /// Left and right of the master.
+  final List<double> waveformLeft = List.filled(
+    waveformPoints,
+    0,
+    growable: true,
+  );
+  final List<double> waveformRight = List.filled(
+    waveformPoints,
+    0,
+    growable: true,
+  );
+
+  void _resize(int strips) {
+    levelDb = List.filled(strips, minDb);
+    holdDb = List.filled(strips, minDb);
+    clip = List.filled(strips, false);
   }
 
   void _notify() => notifyListeners();
 }
 
-/// Owns the audio engine: device selection, the input stream lifecycle,
-/// channel controls, metering and the record / pause / stop transport.
+/// Owns the audio engine: devices, the mixer strips, metering and the
+/// record / pause / stop transport.
 class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   RecorderController({
     required this.engine,
@@ -76,14 +107,28 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   static const _clipTicks = 60; // 2 s
   static const _savedPeakBuckets = 300;
 
+  /// More strips than this do not fit a phone screen side by side.
+  static const maxStrips = 8;
+  static const minGainDb = -24.0;
+  static const maxGainDb = 24.0;
+
   final meters = Meters();
   final elapsed = ValueNotifier<Duration>(Duration.zero);
 
   RecorderStatus status = RecorderStatus.starting;
   String errorMessage = '';
   List<InputDevice> devices = [InputDevice.systemDefault];
+
+  /// The main input: source 0, the clock everything else follows.
   InputDevice device = InputDevice.systemDefault;
-  List<ChannelStrip> channels = [];
+  List<ChannelStrip> strips = [];
+
+  /// Device per source slot; slot 0 mirrors [device].
+  final List<InputDevice?> _sources = List.filled(AudioEngine.maxSources, null);
+
+  /// What the current [strips] were laid out for; a different main input or
+  /// channel count gets a fresh default layout.
+  String? _layoutKey;
 
   /// Name the next take will get; the user may edit it before recording.
   String takeName = '';
@@ -95,6 +140,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   final List<double> _takePeaks = [];
   String? _takeBaseName;
   DateTime? _takeStarted;
+  FileMode _takeFileMode = FileMode.mix;
+  int _takeTracks = 0;
   bool _busy = false;
 
   EngineState get state => engine.state;
@@ -103,6 +150,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   bool get isTakeActive => isRecording || isPaused;
   int get sampleRate => engine.sampleRate;
   int get droppedFrames => engine.droppedFrames;
+
+  /// Strips cannot be added or removed during a take: with separate tracks
+  /// the files are already laid out.
+  bool get canAddStrip => !isTakeActive && strips.length < maxStrips;
+  bool get canRemoveStrip => !isTakeActive && strips.length > 1;
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
@@ -124,7 +176,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     await refreshDevices();
-    _openStream();
+    _openSources();
   }
 
   Future<void> refreshDevices() async {
@@ -137,15 +189,19 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Chooses the main input. The strips are laid out afresh for it.
   Future<void> selectDevice(InputDevice selected) async {
     if (isTakeActive) return;
     device = selected;
     settings.deviceKey = selected.id == 0 ? '' : selected.key;
-    _openStream();
+    _layoutKey = null;
+    _openSources();
   }
 
-  void _openStream() {
-    var ok = engine.open(
+  /// Opens the main input, then every extra device the strips still use.
+  void _openSources() {
+    var ok = engine.openSource(
+      slot: 0,
       deviceId: device.id,
       sampleRate: settings.sampleRate,
       channelCount: device.preferredChannels,
@@ -153,7 +209,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (!ok && device.id != 0) {
       // The remembered device is gone or refuses the format: use the default.
       device = InputDevice.systemDefault;
-      ok = engine.open(
+      ok = engine.openSource(
+        slot: 0,
         deviceId: 0,
         sampleRate: settings.sampleRate,
         channelCount: 2,
@@ -166,51 +223,270 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return;
     }
+    _sources[0] = device;
 
-    final count = engine.channelCount;
-    if (channels.length != count) {
-      channels = [
-        for (var i = 0; i < count; i++) ChannelStrip(_channelName(i, count)),
+    final masterChannels = engine.sourceChannels(0);
+    final layoutKey = '${device.key}#$masterChannels';
+    if (_layoutKey != layoutKey) {
+      _layoutKey = layoutKey;
+      _sources.fillRange(1, _sources.length, null);
+      final count = math.min(masterChannels, maxStrips);
+      strips = [
+        for (var i = 0; i < count; i++)
+          // A lone channel sits in the middle; otherwise odd channels go
+          // left and even ones right, which is how stereo pairs arrive.
+          ChannelStrip(
+            source: 0,
+            channel: i,
+            pan: count == 1 ? 0 : (i.isEven ? -1 : 1),
+          ),
       ];
+    } else {
+      _reopenExtraSources();
     }
-    for (var i = 0; i < count; i++) {
-      engine.setGainDb(i, channels[i].gainDb);
-      engine.setMute(i, channels[i].mute);
-      engine.setSolo(i, channels[i].solo);
-    }
+    _pushStrips();
+
     _lastRate = settings.sampleRate;
-    meters._resize(count);
-    _holdAge = List.filled(count, 0);
-    _clipAge = List.filled(count, 0);
     status = RecorderStatus.ready;
     _timer?.cancel();
     _timer = Timer.periodic(_tick, (_) => _poll());
     notifyListeners();
   }
 
-  String _channelName(int index, int count) {
-    if (count == 1) return 'MONO';
-    if (count == 2) return index == 0 ? 'L' : 'R';
-    return 'CH ${index + 1}';
+  /// After the main input was reopened (the app came back, the rate changed):
+  /// bring back the extra devices, found again by their key because ids
+  /// change when a device is re-plugged.
+  void _reopenExtraSources() {
+    for (var slot = 1; slot < _sources.length; slot++) {
+      final wanted = _sources[slot];
+      if (wanted == null) continue;
+      final found = devices.where((d) => d.key == wanted.key).firstOrNull;
+      final ok =
+          found != null &&
+          engine.openSource(
+            slot: slot,
+            deviceId: found.id,
+            sampleRate: 0,
+            channelCount: found.preferredChannels,
+          );
+      if (ok) {
+        _sources[slot] = found;
+      } else {
+        _dropSource(slot);
+      }
+    }
   }
 
-  void setGainDb(int channel, double gainDb) {
-    channels[channel].gainDb = gainDb;
-    engine.setGainDb(channel, gainDb);
+  /// Forgets an extra device; strips that listened to it go silent.
+  void _dropSource(int slot) {
+    engine.closeSource(slot);
+    _sources[slot] = null;
+    for (final strip in strips) {
+      if (strip.source == slot) strip.source = ChannelStrip.noSource;
+    }
+  }
+
+  /// Sends the whole mixer state to the engine and sizes the meters.
+  void _pushStrips() {
+    engine.setStripCount(strips.length);
+    for (var i = 0; i < strips.length; i++) {
+      final strip = strips[i];
+      engine.setStripInput(i, source: strip.source, channel: strip.channel);
+      engine.setGainDb(i, strip.gainDb);
+      engine.setPan(i, strip.pan);
+      engine.setMute(i, strip.mute);
+      engine.setSolo(i, strip.solo);
+    }
+    if (meters.levelDb.length != strips.length) {
+      meters._resize(strips.length);
+      _holdAge = List.filled(strips.length, 0);
+      _clipAge = List.filled(strips.length, 0);
+    }
+  }
+
+  // --- Strips ---------------------------------------------------------------
+
+  /// Short name of a strip's input, for the strip header.
+  String stripLabel(int index) {
+    final strip = strips[index];
+    final source = strip.source < 0 ? null : _sources[strip.source];
+    if (source == null) return 'No input';
+    final prefix = switch (source.kind) {
+      'builtin' => 'Mic',
+      'usb' => 'USB',
+      'wired' => 'Line',
+      'bluetooth' => 'BT',
+      _ => 'In',
+    };
+    return '$prefix ${strip.channel + 1}';
+  }
+
+  /// The device a strip listens to, null when it has none.
+  InputDevice? stripDevice(int index) {
+    final slot = strips[index].source;
+    return slot < 0 ? null : _sources[slot];
+  }
+
+  /// Everything a strip can listen to: each channel of the main input and of
+  /// every other connected device.
+  List<StripInputChoice> get inputChoices {
+    final result = <StripInputChoice>[];
+    final others = devices.where((d) => d.id != 0 && d.id != device.id);
+    for (final d in [device, ...others]) {
+      final slot = _slotOf(d);
+      final channels = slot == null
+          ? d.preferredChannels
+          : engine.sourceChannels(slot);
+      for (var ch = 0; ch < channels; ch++) {
+        result.add(StripInputChoice(d, ch));
+      }
+    }
+    return result;
+  }
+
+  int? _slotOf(InputDevice d) {
+    for (var slot = 0; slot < _sources.length; slot++) {
+      if (_sources[slot]?.id == d.id) return slot;
+    }
+    return null;
+  }
+
+  /// Points a strip at a channel of a device, opening the device if it is
+  /// not in use yet. Returns false (see [errorMessage]) when it cannot.
+  bool setStripInput(int index, InputDevice input, int channel) {
+    var slot = _slotOf(input);
+    if (slot == null) {
+      slot = _sources.indexOf(null, 1);
+      if (slot < 0) {
+        errorMessage =
+            'No more than ${AudioEngine.maxSources} devices can be used at once.';
+        notifyListeners();
+        return false;
+      }
+      final ok = engine.openSource(
+        slot: slot,
+        deviceId: input.id,
+        sampleRate: 0,
+        channelCount: input.preferredChannels,
+      );
+      if (!ok) {
+        errorMessage = engine.lastError;
+        notifyListeners();
+        return false;
+      }
+      _sources[slot] = input;
+    }
+    final available = engine.sourceChannels(slot);
+    strips[index]
+      ..source = slot
+      ..channel = available == 0 ? 0 : channel.clamp(0, available - 1);
+    engine.setStripInput(index, source: slot, channel: strips[index].channel);
+    _closeUnusedSources();
+    notifyListeners();
+    return true;
+  }
+
+  void _closeUnusedSources() {
+    for (var slot = 1; slot < _sources.length; slot++) {
+      if (_sources[slot] != null && !strips.any((s) => s.source == slot)) {
+        engine.closeSource(slot);
+        _sources[slot] = null;
+      }
+    }
+  }
+
+  /// Adds a strip on the first input channel no strip listens to yet.
+  void addStrip() {
+    if (!canAddStrip) return;
+    var source = 0, channel = 0;
+    search:
+    for (var slot = 0; slot < _sources.length; slot++) {
+      if (_sources[slot] == null) continue;
+      for (var ch = 0; ch < engine.sourceChannels(slot); ch++) {
+        if (!strips.any((s) => s.source == slot && s.channel == ch)) {
+          source = slot;
+          channel = ch;
+          break search;
+        }
+      }
+    }
+    strips.add(ChannelStrip(source: source, channel: channel));
+    _pushStrips();
     notifyListeners();
   }
 
-  void toggleMute(int channel) {
-    final strip = channels[channel]..mute = !channels[channel].mute;
-    engine.setMute(channel, strip.mute);
+  void removeStrip(int index) {
+    if (!canRemoveStrip) return;
+    strips.removeAt(index);
+    // The strip before a removed last one has nothing left to link to.
+    strips.last.linkNext = false;
+    _closeUnusedSources();
+    _pushStrips();
     notifyListeners();
   }
 
-  void toggleSolo(int channel) {
-    final strip = channels[channel]..solo = !channels[channel].solo;
-    engine.setSolo(channel, strip.solo);
+  /// Indices of the strips linked with [index], itself included.
+  List<int> linkGroup(int index) {
+    var first = index, last = index;
+    while (first > 0 && strips[first - 1].linkNext) {
+      first--;
+    }
+    while (last < strips.length - 1 && strips[last].linkNext) {
+      last++;
+    }
+    return [for (var i = first; i <= last; i++) i];
+  }
+
+  /// Links or unlinks a strip with the one to its right.
+  void toggleLink(int index) {
+    if (index < 0 || index >= strips.length - 1) return;
+    strips[index].linkNext = !strips[index].linkNext;
     notifyListeners();
   }
+
+  /// Moves a fader. Linked strips move by the same number of dB and keep
+  /// their offsets: the move stops when the first of them reaches an end.
+  void setGainDb(int index, double gainDb) {
+    final group = linkGroup(index);
+    var delta = gainDb.clamp(minGainDb, maxGainDb) - strips[index].gainDb;
+    for (final i in group) {
+      delta = delta.clamp(
+        minGainDb - strips[i].gainDb,
+        maxGainDb - strips[i].gainDb,
+      );
+    }
+    for (final i in group) {
+      strips[i].gainDb += delta;
+      engine.setGainDb(i, strips[i].gainDb);
+    }
+    notifyListeners();
+  }
+
+  void setPan(int index, double pan) {
+    strips[index].pan = pan.clamp(-1.0, 1.0);
+    engine.setPan(index, strips[index].pan);
+    notifyListeners();
+  }
+
+  void toggleMute(int index) {
+    final muted = !strips[index].mute;
+    for (final i in linkGroup(index)) {
+      strips[i].mute = muted;
+      engine.setMute(i, muted);
+    }
+    notifyListeners();
+  }
+
+  void toggleSolo(int index) {
+    final solo = !strips[index].solo;
+    for (final i in linkGroup(index)) {
+      strips[i].solo = solo;
+      engine.setSolo(i, solo);
+    }
+    notifyListeners();
+  }
+
+  // --- Takes ----------------------------------------------------------------
 
   void renameNextTake(String name) {
     final trimmed = name.trim();
@@ -237,11 +513,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (!_takeNameEdited) takeName = baseName;
       _takeBaseName = baseName;
       await Directory(takes.dirFor(baseName)).create(recursive: true);
+      _takeFileMode = settings.fileMode;
+      _takeTracks = strips.length;
       final ok = engine.startRecording(
         dir: takes.dirFor(baseName),
         baseName: baseName,
         bitDepth: settings.bitDepth,
-        fileMode: settings.fileMode,
+        fileMode: _takeFileMode,
       );
       if (!ok) {
         await takes.discardDir(baseName);
@@ -274,8 +552,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _busy = true;
     try {
       final rate = engine.sampleRate;
-      final count = engine.channelCount;
-      final split = settings.fileMode == FileMode.splitMono;
+      final tracks = _takeFileMode == FileMode.tracks;
       engine.stopRecording();
       await bridge.stopRecordingService();
 
@@ -291,10 +568,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           createdAt: _takeStarted ?? DateTime.now(),
           sampleRate: rate,
           bitDepth: settings.bitDepth,
-          channels: count,
+          // The mix is always stereo; tracks are one mono file per strip.
+          channels: tracks ? _takeTracks : 2,
           frames: frames,
-          files: split
-              ? [for (var i = 1; i <= count; i++) '${baseName}_ch$i.wav']
+          files: tracks
+              ? [for (var i = 1; i <= _takeTracks; i++) '${baseName}_ch$i.wav']
               : ['$baseName.wav'],
           peaks: _downsample(_takePeaks, _savedPeakBuckets),
           droppedFrames: engine.droppedFrames,
@@ -325,17 +603,23 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _poll() {
-    if (engine.streamLost) {
+    final lost = engine.lostSources;
+    if (lost & 1 != 0) {
       _recoverFromLostStream();
       return;
     }
+    if (lost != 0) {
+      // An extra device was unplugged: the take goes on without it.
+      for (var slot = 1; slot < AudioEngine.maxSources; slot++) {
+        if (lost & (1 << slot) != 0) _dropSource(slot);
+      }
+      notifyListeners();
+    }
+
     final frame = engine.readLevels();
     final n = math.min(frame.peaks.length, meters.levelDb.length);
-    var master = 0.0;
     for (var i = 0; i < n; i++) {
-      final peak = frame.peaks[i];
-      master = math.max(master, peak);
-      final db = _toDb(peak);
+      final db = _toDb(frame.peaks[i]);
       meters.levelDb[i] = math.max(db, meters.levelDb[i] - _meterFallDbPerTick);
       if (db >= meters.holdDb[i] || ++_holdAge[i] > _holdTicks) {
         meters.holdDb[i] = db;
@@ -348,17 +632,23 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         meters.clip[i] = false;
       }
     }
+    final left = frame.masterPeaks[0].clamp(0.0, 1.0);
+    final right = frame.masterPeaks[1].clamp(0.0, 1.0);
+    final master = math.max(left, right);
     meters.masterDb = math.max(
       _toDb(master),
       meters.masterDb - _meterFallDbPerTick,
     );
     if (!isPaused) {
-      meters.waveform
+      meters.waveformLeft
         ..removeAt(0)
-        ..add(master.clamp(0.0, 1.0));
+        ..add(left);
+      meters.waveformRight
+        ..removeAt(0)
+        ..add(right);
     }
     if (isRecording) {
-      _takePeaks.add(master.clamp(0.0, 1.0));
+      _takePeaks.add(master);
     }
     if (isTakeActive && sampleRate > 0) {
       final now = Duration(
@@ -375,12 +665,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       ? Meters.minDb
       : math.max(Meters.minDb, 20 * math.log(linear) / math.ln10);
 
-  /// The input was unplugged: keep what was recorded and fall back to another input.
+  /// The main input was unplugged: keep what was recorded and fall back to
+  /// another input.
   Future<void> _recoverFromLostStream() async {
     _timer?.cancel();
     if (isTakeActive) await stopRecording();
     await refreshDevices();
-    _openStream();
+    _openSources();
   }
 
   void _onDevicesChanged() {
@@ -388,7 +679,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (!isTakeActive && status == RecorderStatus.ready) {
       refreshDevices().then((_) {
         if (device.id == 0 || !devices.any((d) => d.id == device.id)) {
-          _openStream();
+          _openSources();
         }
       });
     }
@@ -401,7 +692,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         status == RecorderStatus.ready &&
         !isTakeActive) {
       _lastRate = settings.sampleRate;
-      _openStream();
+      _openSources();
     }
   }
 
@@ -416,7 +707,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       engine.close();
     } else if (state == AppLifecycleState.resumed &&
         engine.state == EngineState.closed) {
-      _openStream();
+      _openSources();
     }
   }
 

@@ -55,6 +55,28 @@ void main() {
     await tester.pump();
     expect(tester.getSemantics(save).hasFlag(SemanticsFlag.isEnabled), isTrue);
 
+    // Every tab fits the screen: nothing in the editor scrolls.
+    for (final tab in ['FX', 'Scratch', 'Tape', 'Tone']) {
+      // The tab row comes first; Tone has a warp mode also called Tape.
+      await tester.tap(find.text(tab).first);
+      await tester.pump();
+      expect(find.byType(Scrollable), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+    // The record key comes with the decks only.
+    await tester.tap(find.text('Tape').first);
+    await tester.pump();
+    expect(find.bySemanticsLabel('Record scratch'), findsOneWidget);
+    await tester.tap(find.text('FX'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Record scratch'), findsNothing);
+    // A tab whose settings were changed says so.
+    expect(find.bySemanticsLabel('Tone, changed'), findsOneWidget);
+    expect(find.bySemanticsLabel('FX'), findsOneWidget);
+    await tester.tap(find.text('Warm'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('FX, changed'), findsOneWidget);
+
     // Dispose the screen so its polling timer does not outlive the test.
     await tester.pumpWidget(const SizedBox());
   });

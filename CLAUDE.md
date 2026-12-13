@@ -12,15 +12,15 @@ messages and docs in this repo are in English.
 ```
 flutter_app/            Flutter project (the only thing you build)
   lib/audio/            AudioEngine (recording) and SamplePlayer (editor playback, scratch): interface, FFI bindings, fake; platform bridge
-  lib/state/            RecorderController (all recording logic), Meters
+  lib/state/            RecorderController (all recording and mixer logic), Meters
   lib/data/             Take + take.json, TakeRepository, AppSettings, take_processor (offline edits), warp (speed / pitch), tape_effect (tape DSP)
   lib/screens/          record / library / process / settings
-  lib/widgets/          SegmentMeter, WaveformView, JogWheel, CassetteDeck, RecoMark (logo + wordmark)
+  lib/widgets/          MixerStrips (strip, fader, pan, link), SegmentMeter, WaveformView, JogWheel, CassetteDeck, RecoMark (logo + wordmark)
   fonts/                bundled OFL typefaces (see fonts/README.md)
   android/app/          Gradle config, MainActivity.kt, RecordingService.kt
 native_audio/           C++ core, compiled by Gradle (externalNativeBuild)
   include/reco_audio.h  the C API — single source of truth for FFI
-  src/                  engine (input stream + writer thread), player (output stream, scratch, capture), wav_writer, ring_buffer
+  src/                  engine (input sources, mixer, writer thread), player (output stream, scratch, capture), wav_writer, ring_buffer
 docs/                   spec, architecture, reference images
 ```
 
@@ -50,7 +50,7 @@ Read `docs/architecture.md` before changing the audio path. The short version:
   `native_sample_player.dart`) must change
   together.** A mismatched signature is a crash, not a compile error. Update
   `AudioEngine` and `FakeAudioEngine` in the same change.
-- **The audio callbacks (`Engine::onAudioReady`, `Player::onAudioReady`) are real-time.** No locks, no
+- **The audio callbacks (`Engine::mix` and the source callbacks, `Player::onAudioReady`) are real-time.** No locks, no
   allocation, no file IO, no logging. It talks to the rest of the engine through
   atomics and the SPSC ring buffer only. Disk work belongs to the writer thread.
 - **The UI polls, the core never calls back.** `RecorderController` reads levels
@@ -124,3 +124,15 @@ a recorded performance becomes a new take (`TakeRepository.importCapture`). See
 "Sample player, playhead, scratch and tape" in `docs/architecture.md`. Scratch feel
 (latency, smoothing constants at the top of `player.cpp`) can only be judged
 on a real phone.
+
+## Mixer
+
+The recorder is a mixer (see "Audio path" in `docs/architecture.md`): sources
+(devices, slot 0 is the clock) → strips (one input channel each; gain, pan,
+mute, solo) → stereo master. Settings → "What a take holds" chooses between
+the stereo mix and one mono file per strip. Strip layout, linking and the
+choice of inputs live in `RecorderController`; the engine only knows numbers.
+Keep `lib/widgets/mixer.dart` free of scrolling: strips share the width, and
+below `_StripView.narrowWidth` they switch to the narrow layout. The link keys
+are positioned from the row heights in `_StripView` — change both together.
+The editor (`process_screen.dart`) must not scroll either; a test checks it.

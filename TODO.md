@@ -56,8 +56,18 @@
 - [ ] iOS (needs a second audio backend; the Dart side already targets `AudioEngine`)
 - [ ] Localisation (ru / en), light theme
 
-## Next up
+## Mixer and editor tabs
 
-Planned, not started: a real mixer (several inputs, pan, linked and finer
-faders, add / remove strips, stereo live waveform) and editor tabs without
-scrolling. See `docs/plan-mixer-and-editor-tabs.md`.
+Built (plan and decisions in `docs/plan-mixer-and-editor-tabs.md`):
+
+- [x] Engine as a mixer: up to 4 devices at once, strips with gain / pan / mute / solo, stereo master
+- [x] Take holds the stereo mix, or separate mono tracks (Settings)
+- [x] Record screen: strips share the width, "+" adds one, per-strip input menu, pan, linked faders, typed dB, stereo live waveform
+- [x] Editor without scrolling: Tone, FX, Scratch, Tape tabs
+
+Needs a phone:
+
+- [ ] Two real devices at once (phone mic + USB): drift, clicks, latency between them
+- [ ] Fader and pan feel under a finger; fine mode (slide sideways while dragging)
+- [ ] Multichannel USB interface: more than two strips from one device
+- [ ] Digitakt: check it works in class-compliant "USB Audio/MIDI" mode (not Overbridge); add a hint if a USB device stays silent

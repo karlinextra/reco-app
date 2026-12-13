@@ -13,7 +13,12 @@ extern "C" {
 
 #define RECO_EXPORT __attribute__((visibility("default")))
 
+// Channels of one input device.
 #define RECO_MAX_CHANNELS 32
+// Input devices open at once. Source 0 is the clock master.
+#define RECO_MAX_SOURCES 4
+// Mixer strips.
+#define RECO_MAX_STRIPS 16
 
 // Recording state, returned by reco_get_state().
 enum {
@@ -25,32 +30,51 @@ enum {
 
 // File layout, passed to reco_start_recording().
 enum {
-    RECO_FILES_INTERLEAVED = 0,  // one WAV with all channels
-    RECO_FILES_SPLIT_MONO = 1,   // one mono WAV per channel: <base>_ch1.wav ...
+    RECO_FILES_MIX = 0,     // one stereo WAV: the master, gain and pan applied
+    RECO_FILES_TRACKS = 1,  // one mono WAV per strip, after gain, before pan:
+                            // <base>_ch1.wav ...
 };
 
-// Opens and starts the input stream. deviceId 0 = system default, otherwise an
-// android.media.AudioDeviceInfo id. sampleRate 0 = device native rate.
+// The engine is a small mixer: sources (input devices) feed strips, strips
+// are summed into a stereo master.
+//
+// Opens and starts an input stream in `slot`. deviceId 0 = system default,
+// otherwise an android.media.AudioDeviceInfo id.
+// Slot 0 is the master: opening it closes every other source, and its rate
+// (sampleRate 0 = device native) becomes the rate of the session. Slots 1..
+// run at that rate and are resampled to follow the master's clock; their
+// sampleRate argument is ignored.
 // Returns 0 on success, negative on failure (see reco_last_error()).
-RECO_EXPORT int32_t reco_open(int32_t deviceId, int32_t sampleRate, int32_t channelCount);
+RECO_EXPORT int32_t reco_open_source(int32_t slot, int32_t deviceId, int32_t sampleRate,
+                                     int32_t channelCount);
+// Closes one of the sources 1.. (the master is closed by reco_close()).
+RECO_EXPORT void reco_close_source(int32_t slot);
 RECO_EXPORT void reco_close(void);
 
 RECO_EXPORT int32_t reco_get_state(void);
-// Actual values negotiated with the device; 0 when closed.
-RECO_EXPORT int32_t reco_get_channel_count(void);
+// Channels negotiated with the device in `slot`; 0 when it is not open.
+RECO_EXPORT int32_t reco_get_source_channels(int32_t slot);
+// Rate of the session; 0 when closed.
 RECO_EXPORT int32_t reco_get_sample_rate(void);
-// 1 if the stream was lost (device unplugged) since the last reco_open().
-RECO_EXPORT int32_t reco_stream_lost(void);
+// Bit n is set if source n lost its device (unplugged) since it was opened.
+RECO_EXPORT int32_t reco_lost_sources(void);
 
-// Per-channel trim in dB (-60..+24), mute and solo. They affect both the
-// meters and what is written to disk.
-RECO_EXPORT void reco_set_gain_db(int32_t channel, float gainDb);
-RECO_EXPORT void reco_set_mute(int32_t channel, int32_t muted);
-RECO_EXPORT void reco_set_solo(int32_t channel, int32_t solo);
+// Mixer strips, 0 .. count-1. A strip takes `channel` of `source`; a source
+// that is not open (or source -1) gives silence.
+RECO_EXPORT void reco_set_strip_count(int32_t count);
+RECO_EXPORT void reco_set_strip_input(int32_t strip, int32_t source, int32_t channel);
+// Trim in dB (-60..+24), pan (-1 left .. +1 right, constant power), mute and
+// solo. They affect the meters and what is written to disk.
+RECO_EXPORT void reco_set_gain_db(int32_t strip, float gainDb);
+RECO_EXPORT void reco_set_pan(int32_t strip, float pan);
+RECO_EXPORT void reco_set_mute(int32_t strip, int32_t muted);
+RECO_EXPORT void reco_set_solo(int32_t strip, int32_t solo);
 
-// Copies per-channel linear peak (0..1+) and clip flags since the previous
-// call, then resets them. Returns the number of channels written.
-RECO_EXPORT int32_t reco_read_levels(float *peaks, int32_t *clips, int32_t maxChannels);
+// Copies per-strip linear peak (0..1+, after gain) and clip flags since the
+// previous call, then resets them. Returns the number of strips written.
+RECO_EXPORT int32_t reco_read_levels(float *peaks, int32_t *clips, int32_t maxStrips);
+// The same for the master: peaks[2] and clips[2] are left, right.
+RECO_EXPORT void reco_read_master(float *peaks, int32_t *clips);
 
 // Starts writing WAV files into directory `dir` named `baseName`.wav (or
 // `baseName`_chN.wav). bitDepth: 16, 24 or 32 (32 = float).

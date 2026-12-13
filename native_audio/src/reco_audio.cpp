@@ -6,20 +6,29 @@
 
 extern "C" {
 
-int32_t reco_open(int32_t deviceId, int32_t sampleRate, int32_t channelCount) {
-    return Engine::instance().open(deviceId, sampleRate, channelCount);
+int32_t reco_open_source(int32_t slot, int32_t deviceId, int32_t sampleRate,
+                         int32_t channelCount) {
+    return Engine::instance().openSource(slot, deviceId, sampleRate, channelCount);
 }
 
+void reco_close_source(int32_t slot) { Engine::instance().closeSource(slot); }
 void reco_close(void) { Engine::instance().close(); }
 
 int32_t reco_get_state(void) { return Engine::instance().state(); }
-int32_t reco_get_channel_count(void) { return Engine::instance().channelCount(); }
+int32_t reco_get_source_channels(int32_t slot) { return Engine::instance().sourceChannels(slot); }
 int32_t reco_get_sample_rate(void) { return Engine::instance().sampleRate(); }
-int32_t reco_stream_lost(void) { return Engine::instance().streamLost() ? 1 : 0; }
+int32_t reco_lost_sources(void) { return Engine::instance().lostSources(); }
 
-void reco_set_gain_db(int32_t channel, float gainDb) { Engine::instance().setGainDb(channel, gainDb); }
-void reco_set_mute(int32_t channel, int32_t muted) { Engine::instance().setMute(channel, muted != 0); }
-void reco_set_solo(int32_t channel, int32_t solo) { Engine::instance().setSolo(channel, solo != 0); }
+void reco_set_strip_count(int32_t count) { Engine::instance().setStripCount(count); }
+void reco_set_strip_input(int32_t strip, int32_t source, int32_t channel) {
+    Engine::instance().setStripInput(strip, source, channel);
+}
+void reco_set_gain_db(int32_t strip, float gainDb) { Engine::instance().setGainDb(strip, gainDb); }
+void reco_set_pan(int32_t strip, float pan) { Engine::instance().setPan(strip, pan); }
+void reco_set_mute(int32_t strip, int32_t muted) { Engine::instance().setMute(strip, muted != 0); }
+void reco_set_solo(int32_t strip, int32_t solo) { Engine::instance().setSolo(strip, solo != 0); }
+
+void reco_read_master(float *peaks, int32_t *clips) { Engine::instance().readMaster(peaks, clips); }
 
 int32_t reco_read_levels(float *peaks, int32_t *clips, int32_t maxChannels) {
     return Engine::instance().readLevels(peaks, clips, maxChannels);

@@ -1,10 +1,19 @@
-// Recording engine: one Oboe input stream, live meters, and a disk writer
-// thread fed through a lock-free ring buffer.
+// Recording engine: a small mixer in front of a disk writer.
+//
+//   sources  - up to RECO_MAX_SOURCES Oboe input streams (devices). Source 0 is
+//              the clock master; the others are resampled to follow it.
+//   strips   - mixer channels. Each takes one channel of one source and has
+//              gain, pan, mute and solo.
+//   master   - the stereo sum of all strips.
 //
 // Threads:
-//   control thread  - open/close/start/stop (the Dart UI isolate, via FFI)
-//   audio thread    - onAudioReady(); real-time, must not lock, allocate or do IO
-//   writer thread   - drains the ring buffer into WAV files while recording
+//   control thread   - open/close/start/stop (the Dart UI isolate, via FFI)
+//   master callback  - source 0's audio thread: pulls the other sources, mixes,
+//                      meters and feeds the recording ring buffer
+//   source callbacks - the other sources' audio threads: only copy their input
+//                      into a ring buffer for the master callback
+//   writer thread    - drains the recording ring buffer into WAV files
+// All callbacks are real-time: no locks, no allocation, no IO.
 #pragma once
 
 #include <atomic>
@@ -20,22 +29,29 @@
 #include "ring_buffer.h"
 #include "wav_writer.h"
 
-class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+class Engine {
 public:
     static Engine &instance();
 
-    int open(int deviceId, int sampleRate, int channelCount);
+    int openSource(int slot, int deviceId, int sampleRate, int channelCount);
+    void closeSource(int slot);
     void close();
 
     int state() const { return state_.load(); }
-    int channelCount() const { return channels_; }
+    int sourceChannels(int slot) const;
     int sampleRate() const { return sampleRate_; }
-    bool streamLost() const { return streamLost_.load(); }
+    // Bit n is set when source n lost its device since it was opened.
+    int lostSources() const;
 
-    void setGainDb(int channel, float gainDb);
-    void setMute(int channel, bool muted);
-    void setSolo(int channel, bool solo);
-    int readLevels(float *peaks, int32_t *clips, int maxChannels);
+    void setStripCount(int count);
+    int stripCount() const { return stripCount_.load(); }
+    void setStripInput(int strip, int source, int channel);
+    void setGainDb(int strip, float gainDb);
+    void setPan(int strip, float pan);
+    void setMute(int strip, bool muted);
+    void setSolo(int strip, bool solo);
+    int readLevels(float *peaks, int32_t *clips, int maxStrips);
+    void readMaster(float *peaks, int32_t *clips);
 
     int startRecording(const std::string &dir, const std::string &baseName, int bitDepth,
                        int fileMode);
@@ -47,45 +63,80 @@ public:
     int64_t droppedFrames() const { return droppedFrames_.load(); }
     const char *lastError() const { return lastError_.c_str(); }
 
-    // oboe::AudioStreamDataCallback
-    oboe::DataCallbackResult onAudioReady(oboe::AudioStream *stream, void *audioData,
-                                          int32_t numFrames) override;
-    // oboe::AudioStreamErrorCallback
-    void onErrorAfterClose(oboe::AudioStream *stream, oboe::Result error) override;
-
 private:
+    // One input device. Also the Oboe callback object of its stream.
+    struct Source : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+        Engine *engine = nullptr;
+        int slot = 0;
+        std::shared_ptr<oboe::AudioStream> stream;
+        // Written by the control thread while `active` is false.
+        int channels = 0;
+        std::atomic<bool> active{false};
+        std::atomic<bool> lost{false};
+
+        // Sources 1.. only. Producer: this source's callback. Consumer: the
+        // master callback.
+        RingBuffer ring;
+        // Consumer-side state of the drift-correcting resampler; touched by
+        // the master callback only (and by the control thread while inactive).
+        std::vector<float> work;  // input frames waiting to be interpolated
+        std::vector<float> out;   // one chunk, at the master's clock
+        int have = 0;             // frames in `work`
+        double phase = 1.0;       // read position in `work`, in frames
+        double fillAverage = 0.0;
+        bool primed = false;
+
+        oboe::DataCallbackResult onAudioReady(oboe::AudioStream *stream, void *audioData,
+                                              int32_t numFrames) override;
+        void onErrorAfterClose(oboe::AudioStream *stream, oboe::Result error) override;
+    };
+
     Engine();
+    int openStream(Source &source, int deviceId, int sampleRate, int channelCount);
+    void closeSourceLocked(int slot);
+    void waitForMasterCallback();
+    void mix(const float *input, int32_t numFrames);
+    void pull(Source &source, int frames);
     void writerLoop();
     void drainToDisk(bool finalPass);
     void stopRecordingLocked();
     int fail(int code, const std::string &message);
 
     std::mutex controlMutex_;
-    std::shared_ptr<oboe::AudioStream> stream_;
-    int channels_ = 0;
+    Source sources_[RECO_MAX_SOURCES];
     int sampleRate_ = 0;
     std::string lastError_;
 
     std::atomic<int> state_{RECO_STATE_CLOSED};
-    std::atomic<bool> streamLost_{false};
+    // Counts master callbacks, so the control thread can wait one out.
+    std::atomic<uint32_t> masterCallbacks_{0};
 
-    // Channel controls and meters, shared with the audio thread.
-    std::atomic<float> gain_[RECO_MAX_CHANNELS];
-    std::atomic<bool> mute_[RECO_MAX_CHANNELS];
-    std::atomic<bool> solo_[RECO_MAX_CHANNELS];
-    std::atomic<float> peak_[RECO_MAX_CHANNELS];
-    std::atomic<bool> clip_[RECO_MAX_CHANNELS];
+    // Strip controls and meters, shared with the master callback.
+    std::atomic<int> stripCount_{0};
+    std::atomic<int> stripSource_[RECO_MAX_STRIPS];
+    std::atomic<int> stripChannel_[RECO_MAX_STRIPS];
+    std::atomic<float> gain_[RECO_MAX_STRIPS];
+    std::atomic<float> pan_[RECO_MAX_STRIPS];
+    std::atomic<bool> mute_[RECO_MAX_STRIPS];
+    std::atomic<bool> solo_[RECO_MAX_STRIPS];
+    std::atomic<float> peak_[RECO_MAX_STRIPS];
+    std::atomic<bool> clip_[RECO_MAX_STRIPS];
+    std::atomic<float> masterPeak_[2];
+    std::atomic<bool> masterClip_[2];
 
     // Recording path.
     RingBuffer ring_;
-    std::vector<float> processed_;  // audio thread scratch, sized in open()
+    // What the ring carries: 2 (the stereo mix) or one channel per strip.
+    std::atomic<int> recChannels_{2};
+    std::atomic<bool> recTracks_{false};
+    std::vector<float> mixScratch_;    // master callback, one chunk of stereo
+    std::vector<float> trackScratch_;  // master callback, one chunk of strips
     std::atomic<int64_t> recordedFrames_{0};
     std::atomic<int64_t> droppedFrames_{0};
 
     std::thread writerThread_;
     std::atomic<bool> writerRunning_{false};
     std::vector<std::unique_ptr<WavWriter>> writers_;
-    bool splitMono_ = false;
     std::vector<float> diskBuffer_;
     std::vector<float> monoBuffer_;
 };

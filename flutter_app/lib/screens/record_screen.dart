@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart'
     show openAppSettings;
 
+import '../audio/audio_engine.dart';
 import '../audio/platform_bridge.dart';
 import '../data/settings.dart';
 import '../state/recorder_controller.dart';
 import '../theme.dart';
+import '../widgets/mixer.dart';
 import '../widgets/reco_mark.dart';
 import '../widgets/segment_meter.dart';
 import '../widgets/waveform.dart';
@@ -36,7 +38,7 @@ class RecordScreen extends StatelessWidget {
                 const SizedBox(height: RecoSpace.m),
                 Expanded(
                   child: switch (controller.status) {
-                    RecorderStatus.ready => _ChannelStrips(controller),
+                    RecorderStatus.ready => MixerStrips(controller),
                     RecorderStatus.starting => const Center(
                       child: CircularProgressIndicator(),
                     ),
@@ -140,13 +142,6 @@ class _Header extends StatelessWidget {
   }
 }
 
-IconData deviceIcon(String kind) => switch (kind) {
-  'usb' => Icons.usb,
-  'bluetooth' => Icons.bluetooth,
-  'wired' => Icons.headset_mic,
-  _ => Icons.mic,
-};
-
 void _showDevicePicker(BuildContext context, RecorderController controller) {
   controller.refreshDevices();
   showModalBottomSheet<void>(
@@ -203,7 +198,7 @@ class _MasterBlock extends StatelessWidget {
     final dim = live ? Colors.white70 : RecoColors.grey;
     final format = c.sampleRate == 0
         ? '--'
-        : '${AppSettings.sampleRateLabel(c.sampleRate)} · ${AppSettings.bitDepthLabel(settings.bitDepth)} · ${c.channels.length} ch';
+        : '${AppSettings.sampleRateLabel(c.sampleRate)} · ${AppSettings.bitDepthLabel(settings.bitDepth)} · ${settings.fileMode == FileMode.mix ? 'stereo mix' : '${c.strips.length} tracks'}';
     return AnimatedContainer(
       duration: const Duration(milliseconds: 150),
       padding: const EdgeInsets.all(RecoSpace.m),
@@ -300,10 +295,19 @@ class _MasterBlock extends StatelessWidget {
             padding: const EdgeInsets.all(RecoSpace.m),
             child: Column(
               children: [
+                // The master, left over right.
                 SizedBox(
-                  height: 40,
+                  height: 22,
                   child: WaveformView(
-                    peaks: c.meters.waveform,
+                    peaks: c.meters.waveformLeft,
+                    repaint: c.meters,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SizedBox(
+                  height: 22,
+                  child: WaveformView(
+                    peaks: c.meters.waveformRight,
                     repaint: c.meters,
                   ),
                 ),
@@ -479,193 +483,6 @@ class _StatusBadgeState extends State<_StatusBadge>
   }
 }
 
-class _ChannelStrips extends StatelessWidget {
-  const _ChannelStrips(this.controller);
-  final RecorderController controller;
-
-  static const _minStripWidth = 92.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final count = controller.channels.length;
-    return LayoutBuilder(
-      builder: (context, box) {
-        // Few channels share the width; many channels scroll sideways.
-        final width = (box.maxWidth / count).clamp(_minStripWidth, 220.0);
-        return Center(
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            shrinkWrap: true,
-            itemCount: count,
-            itemBuilder: (context, i) =>
-                SizedBox(width: width, child: _ChannelStripView(controller, i)),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _ChannelStripView extends StatelessWidget {
-  const _ChannelStripView(this.controller, this.index);
-  final RecorderController controller;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    final strip = controller.channels[index];
-    final meters = controller.meters;
-    final anySolo = controller.channels.any((c) => c.solo);
-    final silent = strip.mute || (anySolo && !strip.solo);
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 3),
-      padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
-      decoration: BoxDecoration(
-        color: RecoColors.panel,
-        border: Border.all(
-          color: strip.solo ? RecoColors.blue : RecoColors.line,
-        ),
-      ),
-      child: Column(
-        children: [
-          Text(strip.name, style: RecoText.name.copyWith(fontSize: 14)),
-          const SizedBox(height: 4),
-          // Peak readout and clip lamp update at meter rate.
-          ListenableBuilder(
-            listenable: meters,
-            builder: (context, _) {
-              final hold = index < meters.holdDb.length
-                  ? meters.holdDb[index]
-                  : Meters.minDb;
-              final clip = index < meters.clip.length && meters.clip[index];
-              return Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                color: clip ? RecoColors.red : RecoColors.bg,
-                alignment: Alignment.center,
-                child: Text(
-                  clip
-                      ? 'Clip'
-                      : (hold <= Meters.minDb
-                            ? '-∞'
-                            : '${hold.toStringAsFixed(0)} dB'),
-                  style: RecoText.value.copyWith(
-                    color: clip ? Colors.white : RecoColors.grey,
-                  ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  child: SegmentMeter(
-                    meters: meters,
-                    channel: index,
-                    active: !silent,
-                  ),
-                ),
-                SizedBox(
-                  width: 40,
-                  child: RotatedBox(
-                    quarterTurns: 3,
-                    child: Semantics(
-                      label: 'Gain ${strip.name}',
-                      child: Slider(
-                        value: strip.gainDb,
-                        min: -24,
-                        max: 24,
-                        divisions: 96,
-                        onChanged: (v) => controller.setGainDb(index, v),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          GestureDetector(
-            onDoubleTap: () => controller.setGainDb(index, 0),
-            child: Text(
-              '${strip.gainDb >= 0 ? '+' : ''}${strip.gainDb.toStringAsFixed(1)} dB',
-              style: RecoText.value,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: _ToggleKey(
-                  label: 'M',
-                  semantics: 'Mute ${strip.name}',
-                  on: strip.mute,
-                  onColor: RecoColors.red,
-                  onTap: () => controller.toggleMute(index),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: _ToggleKey(
-                  label: 'S',
-                  semantics: 'Solo ${strip.name}',
-                  on: strip.solo,
-                  onColor: RecoColors.blue,
-                  onTap: () => controller.toggleSolo(index),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ToggleKey extends StatelessWidget {
-  const _ToggleKey({
-    required this.label,
-    required this.semantics,
-    required this.on,
-    required this.onColor,
-    required this.onTap,
-  });
-
-  final String label;
-  final String semantics;
-  final bool on;
-  final Color onColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    toggled: on,
-    label: semantics,
-    child: GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 44,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: on ? onColor : RecoColors.panelHi,
-          border: Border.all(color: on ? onColor : RecoColors.line),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontWeight: FontWeight.w900,
-            fontSize: 16,
-            color: on ? Colors.black : RecoColors.white,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 /// A stop block on the left, one round key in the middle. The round key is the red
 /// record dot while idle or paused and turns into pause while recording.
 class _Transport extends StatelessWidget {
@@ -806,7 +623,9 @@ class _FitOrScroll extends StatelessWidget {
   const _FitOrScroll({required this.child});
   final Widget child;
 
-  static const _minHeight = 620.0;
+  // Enough for the master block, the transport and a mixer whose faders
+  // still have room to travel.
+  static const _minHeight = 780.0;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(

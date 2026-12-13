@@ -1,5 +1,6 @@
 // Lock-free single-producer / single-consumer ring buffer of float samples.
-// Producer: the audio callback. Consumer: the disk writer thread.
+// One thread writes, one thread reads (a callback and the writer thread, or
+// two callbacks).
 #pragma once
 
 #include <algorithm>
@@ -39,6 +40,12 @@ public:
         std::memcpy(&buffer_[0], data + first, (count - first) * sizeof(float));
         writePos_.store(pos + count, std::memory_order_release);
         return true;
+    }
+
+    // Drops up to `maxCount` of the oldest samples (consumer side).
+    void skip(size_t maxCount) {
+        const size_t count = std::min(maxCount, availableToRead());
+        readPos_.store(readPos_.load(std::memory_order_relaxed) + count, std::memory_order_release);
     }
 
     // Reads up to `maxCount` samples, returns how many were read.

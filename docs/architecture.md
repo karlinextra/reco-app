@@ -27,49 +27,81 @@ needs: a reliable input stream.
 
 ## Audio path
 
+The engine is a small mixer: up to 4 **sources** (open input devices) feed up
+to 16 **strips**, which are summed into a stereo master.
+
 1. `RecorderController` asks `PlatformBridge` for input devices
-   (`AudioManager.getDevices`) and opens a stream with `reco_open(deviceId,
-   sampleRate, channelCount)`. Device id 0 and sample rate 0 mean "let Android
-   choose".
-2. Oboe calls `Engine::onAudioReady` on its real-time thread with interleaved
-   float frames. The callback applies per-channel gain / mute / solo, updates
-   the peak and clip atomics, and — while recording — pushes the processed
-   frames into the ring buffer.
-3. The writer thread wakes every 20 ms, drains the ring buffer and writes WAV
-   data (one interleaved file, or one mono file per channel). Every 2 s it
-   rewrites the WAV headers so an interrupted take is still playable.
-4. `reco_stop_recording` flips the state, joins the writer thread after a final
+   (`AudioManager.getDevices`) and opens the main input with
+   `reco_open_source(0, deviceId, sampleRate, channelCount)`. Device id 0 and
+   sample rate 0 mean "let Android choose". Slot 0 is the clock: its Oboe
+   callback drives the whole mix, and its sample rate is the session rate.
+2. Each strip listens to one channel of one source
+   (`reco_set_strip_input`) and has a gain, a pan, mute and solo. A strip
+   whose source is missing is silent.
+3. On every callback of source 0, `Engine::mix` builds each strip
+   (gain / mute / solo), updates its peak and clip atomics, pans it
+   (constant power) into the master, updates the master L / R peaks and —
+   while recording — pushes frames into the ring buffer: the stereo master
+   (`RECO_FILES_MIX`) or one channel per strip, after gain and before pan
+   (`RECO_FILES_TRACKS`).
+4. The writer thread wakes every 20 ms, drains the ring buffer and writes WAV
+   data (one stereo file, or one mono file per strip). Every 2 s it rewrites
+   the WAV headers so an interrupted take is still playable.
+5. `reco_stop_recording` flips the state, joins the writer thread after a final
    drain, and closes the files.
 
-The stream runs whenever the record screen is alive, so meters work before the
-user presses record. It is closed when the app goes to the background without
-an active take.
+The streams run whenever the record screen is alive, so meters work before the
+user presses record. They are closed when the app goes to the background
+without an active take.
+
+### Several devices at once
+
+Two devices never share a clock. Sources 1–3 are opened at the session rate
+(`reco_open_source(slot, …)` when a strip first picks one of their channels,
+closed when no strip uses them) and their own callbacks only write into a
+per-source SPSC ring. The master callback pulls from that ring through a
+4-point Hermite resampler whose ratio is nudged (at most ±0.3 %) to keep the
+ring around 0.12 s full, averaged over 2 s — slow enough not to be heard as
+pitch wobble, fast enough to follow real crystal drift. An underrun outputs
+silence and re-primes; an overrun skips ahead. The constants are at the top of
+`engine.cpp`. This path was exercised on the emulator (two inputs of the same
+virtual card); drift between two real devices can only be judged on hardware.
 
 ### Threads
 
 | Thread | Runs | May block? |
 | --- | --- | --- |
 | Dart UI isolate | all `reco_*` calls, UI | briefly (stop joins the writer) |
-| Oboe audio thread | `onAudioReady` | **never** — no locks, allocation, IO, logs |
+| Oboe audio thread of source 0 | `Engine::mix` | **never** — no locks, allocation, IO, logs |
+| Oboe audio threads of sources 1–3 | a ring write | **never** |
 | Writer thread | `writerLoop` / `drainToDisk` | yes, on disk |
 
-Control calls take `controlMutex_`; the audio thread never does. If the disk
-stalls for longer than the ring buffer holds (4 s), frames are dropped and
+Control calls take `controlMutex_`; the audio threads never do. Before a
+follower's buffers are freed, or the writer is stopped, the control thread
+waits for the master callback to pass once (`waitForMasterCallback`). If the
+disk stalls for longer than the ring buffer holds (4 s), frames are dropped and
 counted (`reco_get_dropped_frames`); the UI shows `DROPOUTS`.
 
-### Gain, mute and solo
+### Gain, pan, mute and solo
 
 They are applied before metering and before the ring buffer, so the meters show
-what lands in the file. A muted channel (or a non-soloed one while any solo is
-on) is recorded as silence — the channel layout of the file never changes
-mid-take.
+what lands in the file. A muted strip (or a non-soloed one while any solo is
+on) is recorded as silence — the layout of the files never changes mid-take,
+which is also why strips cannot be added or removed during a take.
+
+Linking is UI-side only: `RecorderController.linkGroup` walks the `linkNext`
+flags, and a fader move is applied to the whole group as the same dB delta
+(offsets are kept; the move stops when one member reaches the end of its
+range). Mute and solo follow the group; pan does not.
 
 ### Device loss
 
 When an interface is unplugged Oboe calls `onErrorAfterClose`; the engine sets
-a flag that the controller sees on its next poll. The controller stops the take
-(the audio captured so far is kept), refreshes the device list and reopens the
-default input.
+that source's bit in `reco_lost_sources`, which the controller sees on its next
+poll. Losing source 0 stops the take (the audio captured so far is kept),
+refreshes the device list and reopens the default input. Losing another source
+only closes it: its strips show "No input" and record silence, and the take
+goes on.
 
 ## FFI contract
 
@@ -99,7 +131,7 @@ WAV files use the `WAVE_FORMAT_EXTENSIBLE` header (68 bytes) and are limited to
 ## UI update model
 
 `RecorderController` (a `ChangeNotifier`) owns coarse state: status, device,
-channel strips, transport. A 33 ms timer polls the engine and writes into
+mixer strips, transport. A 33 ms timer polls the engine and writes into
 `Meters`, a separate notifier that only the meter painters, the peak readouts
 and the waveform listen to. Elapsed time is a `ValueNotifier` derived from
 captured frames, so it is exact and stops during pause.
@@ -197,13 +229,18 @@ is `Player` in `native_audio/src/player.cpp`, reached through the
 - **Feel.** `reco_player_set_feel(followSeconds, motorSeconds)` sets how
   tightly the audio follows the hand and how heavy the motor is. The editor
   uses a tight setting for the record, a slow heavy one for the cassette and
-  a near-instant motor when no deck is open.
-- **The decks.** Two tabs in the editor: Scratch (blue, `JogWheel`, one turn
-  = 1.8 s) and Tape (green, `CassetteDeck`, dragged sideways; a swipe across
-  it winds 6 s). Both report hand movement, the screen turns it into a target
-  frame and calls `scratch(held, targetFrame)`. The tape colour presets live
-  in the Tape tab. The screen polls `position` at ~30 Hz to draw the playhead,
-  rotate the platter or reels and move tape from one reel to the other.
+  a near-instant motor on the other tabs.
+- **The tabs.** The editor is one page that never scrolls: the waveform, the
+  readouts and the transport are fixed, and the space between holds one of
+  four tabs — Tone (fades, normalise, speed and pitch), FX (tape colour),
+  Scratch (blue, `JogWheel`, one turn = 1.8 s) and Tape (green,
+  `CassetteDeck`, dragged sideways; a swipe across it winds 6 s). A tab too
+  tall for a short screen is scaled down rather than scrolled. A dot marks a
+  tab whose settings differ from the defaults. Scratch and Tape are the decks:
+  they report hand movement, the screen turns it into a target frame and calls
+  `scratch(held, targetFrame)`, and only they show the record key. The screen
+  polls `position` at ~30 Hz to draw the playhead, rotate the platter or reels
+  and move tape from one reel to the other.
 - **Recording a performance.** `startCapture` taps the player's own output into a
   ring buffer and a writer thread (the same pattern as the recorder). On stop
   `TakeRepository.importCapture` files the result as a new take, which opens

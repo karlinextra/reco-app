@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 
 #include <android/log.h>
 
@@ -11,14 +12,47 @@
 
 namespace {
 
-// Frames processed per inner loop of the audio callback (scratch buffer size).
+// Frames processed per inner loop of the master callback (scratch buffer size).
 const int kChunkFrames = 512;
-// Seconds of audio the ring buffer can hold while the disk stalls.
+// Seconds of audio the recording ring buffer can hold while the disk stalls.
 const int kRingSeconds = 4;
 // A sample at or above this level counts as clipped.
 const float kClipLevel = 0.999f;
 // How often the WAV headers are refreshed while recording.
 const auto kHeaderFlushInterval = std::chrono::seconds(2);
+
+// --- Following a second device -------------------------------------------
+// A second device runs on its own clock and delivers audio in bursts. Its
+// audio waits in a ring buffer; the master callback reads it a hair faster or
+// slower than 1:1 so the amount waiting stays near a target.
+//
+// How much audio is kept waiting. Must exceed the burst size of an input
+// stream, which with PerformanceMode::None can be several tens of ms.
+const double kFollowTargetSeconds = 0.12;
+// The waiting amount is averaged over this long before it steers the speed,
+// so bursts do not wobble the pitch.
+const double kFollowAverageSeconds = 2.0;
+// Speed correction per unit of relative error, and its limit. 0.003 is 0.3 %,
+// about 5 cents: inaudible, yet far more than any real clock difference.
+const double kFollowStrength = 0.02;
+const double kFollowMaxCorrection = 0.003;
+// More than this many targets waiting means the reader fell behind: skip.
+const double kFollowOverrunTargets = 4.0;
+// Capacity of a follower's ring buffer.
+const double kFollowRingSeconds = 1.0;
+// Frames of history the 4-point interpolator needs around the read position.
+const int kInterpBefore = 1;
+const int kInterpAfter = 2;
+
+// 4-point, 3rd-order Hermite interpolation between y1 and y2.
+inline float hermite(float y0, float y1, float y2, float y3, float t) {
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + y1;
+}
+
+const double kQuarterPi = 0.78539816339744830962;
 
 }  // namespace
 
@@ -28,12 +62,23 @@ Engine &Engine::instance() {
 }
 
 Engine::Engine() {
-    for (int ch = 0; ch < RECO_MAX_CHANNELS; ++ch) {
-        gain_[ch].store(1.0f);
-        mute_[ch].store(false);
-        solo_[ch].store(false);
-        peak_[ch].store(0.0f);
-        clip_[ch].store(false);
+    for (int slot = 0; slot < RECO_MAX_SOURCES; ++slot) {
+        sources_[slot].engine = this;
+        sources_[slot].slot = slot;
+    }
+    for (int i = 0; i < RECO_MAX_STRIPS; ++i) {
+        stripSource_[i].store(0);
+        stripChannel_[i].store(0);
+        gain_[i].store(1.0f);
+        pan_[i].store(0.0f);
+        mute_[i].store(false);
+        solo_[i].store(false);
+        peak_[i].store(0.0f);
+        clip_[i].store(false);
+    }
+    for (int side = 0; side < 2; ++side) {
+        masterPeak_[side].store(0.0f);
+        masterClip_[side].store(false);
     }
 }
 
@@ -43,17 +88,21 @@ int Engine::fail(int code, const std::string &message) {
     return code;
 }
 
-int Engine::open(int deviceId, int sampleRate, int channelCount) {
-    std::lock_guard<std::mutex> lock(controlMutex_);
-    if (state_.load() >= RECO_STATE_RECORDING) stopRecordingLocked();
-    if (stream_) {
-        stream_->stop();
-        stream_->close();
-        stream_.reset();
-    }
-    state_.store(RECO_STATE_CLOSED);
-    streamLost_.store(false);
+int Engine::sourceChannels(int slot) const {
+    if (slot < 0 || slot >= RECO_MAX_SOURCES) return 0;
+    const Source &source = sources_[slot];
+    return source.active.load() ? source.channels : 0;
+}
 
+int Engine::lostSources() const {
+    int mask = 0;
+    for (int slot = 0; slot < RECO_MAX_SOURCES; ++slot) {
+        if (sources_[slot].lost.load()) mask |= 1 << slot;
+    }
+    return mask;
+}
+
+int Engine::openStream(Source &source, int deviceId, int sampleRate, int channelCount) {
     channelCount = std::max(1, std::min(channelCount, RECO_MAX_CHANNELS));
 
     oboe::AudioStreamBuilder builder;
@@ -69,136 +118,383 @@ int Engine::open(int deviceId, int sampleRate, int channelCount) {
         ->setSharingMode(oboe::SharingMode::Shared)
         // No AGC / noise suppression: we want the raw signal.
         ->setInputPreset(oboe::InputPreset::Unprocessed)
-        ->setDataCallback(this)
-        ->setErrorCallback(this);
+        ->setDataCallback(&source)
+        ->setErrorCallback(&source);
 
-    oboe::Result result = builder.openStream(stream_);
+    oboe::Result result = builder.openStream(source.stream);
     if (result != oboe::Result::OK) {
         // Some devices reject the Unprocessed preset; retry with the default one.
         builder.setInputPreset(oboe::InputPreset::Generic);
-        result = builder.openStream(stream_);
+        result = builder.openStream(source.stream);
     }
     if (result != oboe::Result::OK) {
-        stream_.reset();
+        source.stream.reset();
         return fail(-1, std::string("Cannot open input stream: ") + oboe::convertToText(result));
     }
-
-    channels_ = stream_->getChannelCount();
-    sampleRate_ = stream_->getSampleRate();
-    if (channels_ < 1 || channels_ > RECO_MAX_CHANNELS) {
-        stream_->close();
-        stream_.reset();
+    const int channels = source.stream->getChannelCount();
+    if (channels < 1 || channels > RECO_MAX_CHANNELS) {
+        source.stream->close();
+        source.stream.reset();
         return fail(-2, "Unsupported channel count");
     }
-
-    for (int ch = 0; ch < RECO_MAX_CHANNELS; ++ch) {
-        peak_[ch].store(0.0f);
-        clip_[ch].store(false);
-    }
-    processed_.assign(size_t(kChunkFrames) * channels_, 0.0f);
-    ring_.reset(size_t(sampleRate_) * channels_ * kRingSeconds);
-
-    result = stream_->requestStart();
-    if (result != oboe::Result::OK) {
-        stream_->close();
-        stream_.reset();
-        return fail(-3, std::string("Cannot start input stream: ") + oboe::convertToText(result));
-    }
-
-    state_.store(RECO_STATE_READY);
-    LOGI("Input stream open: device=%d rate=%d channels=%d", deviceId, sampleRate_, channels_);
+    source.channels = channels;
     return 0;
+}
+
+int Engine::openSource(int slot, int deviceId, int sampleRate, int channelCount) {
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (slot < 0 || slot >= RECO_MAX_SOURCES) return fail(-4, "No such source");
+
+    if (slot == 0) {
+        // A new master means a new clock and maybe a new rate: start over.
+        if (state_.load() >= RECO_STATE_RECORDING) stopRecordingLocked();
+        for (int s = RECO_MAX_SOURCES - 1; s >= 0; --s) closeSourceLocked(s);
+        state_.store(RECO_STATE_CLOSED);
+
+        Source &master = sources_[0];
+        const int result = openStream(master, deviceId, sampleRate, channelCount);
+        if (result != 0) return result;
+        sampleRate_ = master.stream->getSampleRate();
+
+        for (int i = 0; i < RECO_MAX_STRIPS; ++i) {
+            peak_[i].store(0.0f);
+            clip_[i].store(false);
+        }
+        mixScratch_.assign(size_t(kChunkFrames) * 2, 0.0f);
+        trackScratch_.assign(size_t(kChunkFrames) * RECO_MAX_STRIPS, 0.0f);
+        ring_.reset(size_t(sampleRate_) * 2 * kRingSeconds);
+
+        master.lost.store(false);
+        master.active.store(true);
+        const oboe::Result started = master.stream->requestStart();
+        if (started != oboe::Result::OK) {
+            closeSourceLocked(0);
+            return fail(-3,
+                        std::string("Cannot start input stream: ") + oboe::convertToText(started));
+        }
+        state_.store(RECO_STATE_READY);
+        LOGI("Input stream open: device=%d rate=%d channels=%d", deviceId, sampleRate_,
+             master.channels);
+        return 0;
+    }
+
+    if (state_.load() == RECO_STATE_CLOSED) return fail(-10, "Input stream is not open");
+    closeSourceLocked(slot);
+    Source &source = sources_[slot];
+    // Asked to run at the master's rate; Oboe converts if the device differs.
+    const int result = openStream(source, deviceId, sampleRate_, channelCount);
+    if (result != 0) return result;
+
+    source.ring.reset(size_t(kFollowRingSeconds * sampleRate_) * source.channels);
+    // Room for one chunk read at the fastest allowed speed, plus history.
+    const int workFrames =
+        int(kChunkFrames * (1.0 + kFollowMaxCorrection)) + kInterpBefore + kInterpAfter + 4;
+    source.work.assign(size_t(workFrames) * source.channels, 0.0f);
+    source.out.assign(size_t(kChunkFrames) * source.channels, 0.0f);
+    source.have = 0;
+    source.phase = kInterpBefore;
+    source.fillAverage = kFollowTargetSeconds * sampleRate_;
+    source.primed = false;
+
+    source.lost.store(false);
+    const oboe::Result started = source.stream->requestStart();
+    if (started != oboe::Result::OK) {
+        source.stream->close();
+        source.stream.reset();
+        return fail(-3, std::string("Cannot start input stream: ") + oboe::convertToText(started));
+    }
+    source.active.store(true);
+    LOGI("Extra input %d open: device=%d channels=%d (following the master clock)", slot,
+         deviceId, source.channels);
+    return 0;
+}
+
+// Blocks until the master callback has started a fresh pass, so it no longer
+// touches anything it read before the caller's change. Gives up after a short
+// while when the master is not running.
+void Engine::waitForMasterCallback() {
+    if (!sources_[0].active.load()) return;
+    const uint32_t seen = masterCallbacks_.load();
+    for (int i = 0; i < 100; ++i) {
+        if (masterCallbacks_.load() - seen >= 2) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+}
+
+void Engine::closeSourceLocked(int slot) {
+    Source &source = sources_[slot];
+    const bool wasActive = source.active.exchange(false);
+    if (source.stream) {
+        source.stream->stop();
+        source.stream->close();
+        source.stream.reset();
+    }
+    // The master callback may still be reading this source's buffers.
+    if (wasActive && slot != 0) waitForMasterCallback();
+    source.channels = 0;
+    source.lost.store(false);
+}
+
+void Engine::closeSource(int slot) {
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (slot <= 0 || slot >= RECO_MAX_SOURCES) return;
+    closeSourceLocked(slot);
 }
 
 void Engine::close() {
     std::lock_guard<std::mutex> lock(controlMutex_);
     if (state_.load() >= RECO_STATE_RECORDING) stopRecordingLocked();
-    if (stream_) {
-        stream_->stop();
-        stream_->close();
-        stream_.reset();
-    }
+    for (int s = RECO_MAX_SOURCES - 1; s >= 0; --s) closeSourceLocked(s);
     state_.store(RECO_STATE_CLOSED);
-    channels_ = 0;
     sampleRate_ = 0;
 }
 
-void Engine::setGainDb(int channel, float gainDb) {
-    if (channel < 0 || channel >= RECO_MAX_CHANNELS) return;
+void Engine::setStripCount(int count) {
+    stripCount_.store(std::max(0, std::min(count, RECO_MAX_STRIPS)));
+}
+
+void Engine::setStripInput(int strip, int source, int channel) {
+    if (strip < 0 || strip >= RECO_MAX_STRIPS) return;
+    stripChannel_[strip].store(std::max(0, channel));
+    stripSource_[strip].store(source);
+}
+
+void Engine::setGainDb(int strip, float gainDb) {
+    if (strip < 0 || strip >= RECO_MAX_STRIPS) return;
     gainDb = std::max(-60.0f, std::min(24.0f, gainDb));
-    gain_[channel].store(std::pow(10.0f, gainDb / 20.0f));
+    gain_[strip].store(std::pow(10.0f, gainDb / 20.0f));
 }
 
-void Engine::setMute(int channel, bool muted) {
-    if (channel >= 0 && channel < RECO_MAX_CHANNELS) mute_[channel].store(muted);
+void Engine::setPan(int strip, float pan) {
+    if (strip < 0 || strip >= RECO_MAX_STRIPS) return;
+    pan_[strip].store(std::max(-1.0f, std::min(1.0f, pan)));
 }
 
-void Engine::setSolo(int channel, bool solo) {
-    if (channel >= 0 && channel < RECO_MAX_CHANNELS) solo_[channel].store(solo);
+void Engine::setMute(int strip, bool muted) {
+    if (strip >= 0 && strip < RECO_MAX_STRIPS) mute_[strip].store(muted);
 }
 
-int Engine::readLevels(float *peaks, int32_t *clips, int maxChannels) {
-    const int count = std::min(channels_, maxChannels);
-    for (int ch = 0; ch < count; ++ch) {
-        peaks[ch] = peak_[ch].exchange(0.0f);
-        clips[ch] = clip_[ch].exchange(false) ? 1 : 0;
+void Engine::setSolo(int strip, bool solo) {
+    if (strip >= 0 && strip < RECO_MAX_STRIPS) solo_[strip].store(solo);
+}
+
+int Engine::readLevels(float *peaks, int32_t *clips, int maxStrips) {
+    const int count = std::min(stripCount_.load(), maxStrips);
+    for (int i = 0; i < count; ++i) {
+        peaks[i] = peak_[i].exchange(0.0f);
+        clips[i] = clip_[i].exchange(false) ? 1 : 0;
     }
     return count;
 }
 
-// Real-time audio thread. No locks, no allocation, no IO.
-oboe::DataCallbackResult Engine::onAudioReady(oboe::AudioStream *, void *audioData,
-                                              int32_t numFrames) {
+void Engine::readMaster(float *peaks, int32_t *clips) {
+    for (int side = 0; side < 2; ++side) {
+        peaks[side] = masterPeak_[side].exchange(0.0f);
+        clips[side] = masterClip_[side].exchange(false) ? 1 : 0;
+    }
+}
+
+// Real-time audio thread of one source.
+oboe::DataCallbackResult Engine::Source::onAudioReady(oboe::AudioStream *, void *audioData,
+                                                      int32_t numFrames) {
     const float *input = static_cast<const float *>(audioData);
-    const int channels = channels_;
-
-    float gains[RECO_MAX_CHANNELS];
-    bool anySolo = false;
-    for (int ch = 0; ch < channels; ++ch) anySolo = anySolo || solo_[ch].load(std::memory_order_relaxed);
-    for (int ch = 0; ch < channels; ++ch) {
-        const bool silent = mute_[ch].load(std::memory_order_relaxed) ||
-                            (anySolo && !solo_[ch].load(std::memory_order_relaxed));
-        gains[ch] = silent ? 0.0f : gain_[ch].load(std::memory_order_relaxed);
-    }
-
-    float peaks[RECO_MAX_CHANNELS] = {0};
-    const bool recording = state_.load(std::memory_order_relaxed) == RECO_STATE_RECORDING;
-
-    for (int32_t offset = 0; offset < numFrames; offset += kChunkFrames) {
-        const int frames = std::min<int32_t>(kChunkFrames, numFrames - offset);
-        const float *in = input + size_t(offset) * channels;
-        float *out = processed_.data();
-        for (int f = 0; f < frames; ++f) {
-            for (int ch = 0; ch < channels; ++ch) {
-                const float s = *in++ * gains[ch];
-                *out++ = s;
-                const float a = std::fabs(s);
-                if (a > peaks[ch]) peaks[ch] = a;
-            }
-        }
-        if (recording) {
-            if (ring_.write(processed_.data(), size_t(frames) * channels)) {
-                recordedFrames_.fetch_add(frames, std::memory_order_relaxed);
-            } else {
-                droppedFrames_.fetch_add(frames, std::memory_order_relaxed);
-            }
-        }
-    }
-
-    for (int ch = 0; ch < channels; ++ch) {
-        if (peaks[ch] > peak_[ch].load(std::memory_order_relaxed)) {
-            peak_[ch].store(peaks[ch], std::memory_order_relaxed);
-        }
-        if (peaks[ch] >= kClipLevel) clip_[ch].store(true, std::memory_order_relaxed);
+    if (slot == 0) {
+        engine->mix(input, numFrames);
+    } else if (active.load(std::memory_order_acquire)) {
+        // When the reader is not keeping up the burst is dropped; the reader
+        // notices the gap as an underrun and starts over.
+        ring.write(input, size_t(numFrames) * channels);
     }
     return oboe::DataCallbackResult::Continue;
 }
 
-void Engine::onErrorAfterClose(oboe::AudioStream *, oboe::Result error) {
-    // Typically the device was unplugged. The UI polls streamLost(), stops the
-    // take (which finalises the files) and reopens a stream.
-    LOGE("Input stream lost: %s", oboe::convertToText(error));
-    streamLost_.store(true);
+void Engine::Source::onErrorAfterClose(oboe::AudioStream *, oboe::Result error) {
+    // Typically the device was unplugged. The UI polls lostSources().
+    LOGE("Input stream %d lost: %s", slot, oboe::convertToText(error));
+    lost.store(true);
+}
+
+// Master callback: fills `source.out` with `frames` frames of a following
+// source, read at a speed that keeps its ring buffer near the target fill.
+void Engine::pull(Source &source, int frames) {
+    const int channels = source.channels;
+    const double target = kFollowTargetSeconds * sampleRate_;
+    const double fill = double(source.ring.availableToRead() / channels);
+    float *out = source.out.data();
+
+    if (!source.primed) {
+        if (fill < target) {
+            std::memset(out, 0, sizeof(float) * frames * channels);
+            return;
+        }
+        // Start from exactly one target's worth of the newest audio.
+        source.ring.skip(size_t(fill - target) * channels);
+        source.have = 0;
+        source.phase = kInterpBefore;
+        source.fillAverage = target;
+        source.primed = true;
+    } else if (fill > target * kFollowOverrunTargets) {
+        source.ring.skip(size_t(fill - target) * channels);
+        source.fillAverage = target;
+    }
+
+    const double alpha = double(frames) / (kFollowAverageSeconds * sampleRate_);
+    source.fillAverage += (fill - source.fillAverage) * alpha;
+    const double correction =
+        std::max(-kFollowMaxCorrection,
+                 std::min(kFollowMaxCorrection,
+                          (source.fillAverage - target) / target * kFollowStrength));
+    const double ratio = 1.0 + correction;
+
+    // Frames of input needed to interpolate the last output frame.
+    const int need = int(source.phase + (frames - 1) * ratio) + kInterpAfter + 1;
+    const int toRead = need - source.have;
+    if (toRead > 0) {
+        const size_t wanted = size_t(toRead) * channels;
+        if (source.ring.availableToRead() < wanted) {
+            // Ran dry (the device stalled): silence, then prime again.
+            std::memset(out, 0, sizeof(float) * frames * channels);
+            source.primed = false;
+            return;
+        }
+        source.ring.read(source.work.data() + size_t(source.have) * channels, wanted);
+        source.have += toRead;
+    }
+
+    const float *work = source.work.data();
+    double phase = source.phase;
+    for (int f = 0; f < frames; ++f) {
+        const int i = int(phase);
+        const float t = float(phase - i);
+        const float *p = work + size_t(i - kInterpBefore) * channels;
+        for (int ch = 0; ch < channels; ++ch) {
+            *out++ = hermite(p[ch], p[ch + channels], p[ch + 2 * channels], p[ch + 3 * channels], t);
+        }
+        phase += ratio;
+    }
+
+    // Keep the frames the next chunk still needs at the front.
+    const int consumed = int(phase) - kInterpBefore;
+    if (consumed > 0) {
+        const int left = source.have - consumed;
+        std::memmove(source.work.data(), source.work.data() + size_t(consumed) * channels,
+                     sizeof(float) * left * channels);
+        source.have = left;
+        phase -= consumed;
+    }
+    source.phase = phase;
+}
+
+// Master callback. Real-time: no locks, no allocation, no IO.
+void Engine::mix(const float *input, int32_t numFrames) {
+    const int strips = stripCount_.load(std::memory_order_relaxed);
+    const int masterChannels = sources_[0].channels;
+
+    // Snapshot of the controls for this callback.
+    float gains[RECO_MAX_STRIPS];
+    float left[RECO_MAX_STRIPS];
+    float right[RECO_MAX_STRIPS];
+    int source[RECO_MAX_STRIPS];
+    int channel[RECO_MAX_STRIPS];
+    bool anySolo = false;
+    for (int i = 0; i < strips; ++i) anySolo = anySolo || solo_[i].load(std::memory_order_relaxed);
+    for (int i = 0; i < strips; ++i) {
+        const bool silent = mute_[i].load(std::memory_order_relaxed) ||
+                            (anySolo && !solo_[i].load(std::memory_order_relaxed));
+        gains[i] = silent ? 0.0f : gain_[i].load(std::memory_order_relaxed);
+        // Constant power: a centred strip is 3 dB down on each side, a strip
+        // panned hard to one side is at full level there.
+        const double angle = (pan_[i].load(std::memory_order_relaxed) + 1.0) * kQuarterPi;
+        left[i] = float(std::cos(angle));
+        right[i] = float(std::sin(angle));
+        source[i] = stripSource_[i].load(std::memory_order_relaxed);
+        channel[i] = stripChannel_[i].load(std::memory_order_relaxed);
+    }
+
+    bool following[RECO_MAX_SOURCES] = {false};
+    for (int s = 1; s < RECO_MAX_SOURCES; ++s) {
+        following[s] = sources_[s].active.load(std::memory_order_acquire);
+    }
+
+    float peaks[RECO_MAX_STRIPS] = {0};
+    float masterPeaks[2] = {0, 0};
+    const bool recording = state_.load(std::memory_order_relaxed) == RECO_STATE_RECORDING;
+    const bool tracks = recTracks_.load(std::memory_order_relaxed);
+    const int recStrips = recChannels_.load(std::memory_order_relaxed);
+
+    for (int32_t offset = 0; offset < numFrames; offset += kChunkFrames) {
+        const int frames = std::min<int32_t>(kChunkFrames, numFrames - offset);
+
+        for (int s = 1; s < RECO_MAX_SOURCES; ++s) {
+            if (following[s]) pull(sources_[s], frames);
+        }
+
+        // Where each strip reads from in this chunk: first sample and stride.
+        const float *from[RECO_MAX_STRIPS];
+        int stride[RECO_MAX_STRIPS];
+        for (int i = 0; i < strips; ++i) {
+            from[i] = nullptr;
+            stride[i] = 0;
+            const int s = source[i];
+            if (s == 0 && channel[i] < masterChannels) {
+                from[i] = input + size_t(offset) * masterChannels + channel[i];
+                stride[i] = masterChannels;
+            } else if (s > 0 && s < RECO_MAX_SOURCES && following[s] &&
+                       channel[i] < sources_[s].channels) {
+                from[i] = sources_[s].out.data() + channel[i];
+                stride[i] = sources_[s].channels;
+            }
+        }
+
+        float *mixOut = mixScratch_.data();
+        float *trackOut = trackScratch_.data();
+        for (int f = 0; f < frames; ++f) {
+            float l = 0.0f;
+            float r = 0.0f;
+            for (int i = 0; i < strips; ++i) {
+                const float v = from[i] ? from[i][size_t(f) * stride[i]] * gains[i] : 0.0f;
+                const float a = std::fabs(v);
+                if (a > peaks[i]) peaks[i] = a;
+                l += v * left[i];
+                r += v * right[i];
+                if (tracks && i < recStrips) trackOut[i] = v;
+            }
+            if (tracks) {
+                for (int i = strips; i < recStrips; ++i) trackOut[i] = 0.0f;
+                trackOut += recStrips;
+            }
+            *mixOut++ = l;
+            *mixOut++ = r;
+            const float al = std::fabs(l);
+            const float ar = std::fabs(r);
+            if (al > masterPeaks[0]) masterPeaks[0] = al;
+            if (ar > masterPeaks[1]) masterPeaks[1] = ar;
+        }
+
+        if (recording) {
+            const bool written =
+                tracks ? ring_.write(trackScratch_.data(), size_t(frames) * recStrips)
+                       : ring_.write(mixScratch_.data(), size_t(frames) * 2);
+            (written ? recordedFrames_ : droppedFrames_)
+                .fetch_add(frames, std::memory_order_relaxed);
+        }
+    }
+
+    for (int i = 0; i < strips; ++i) {
+        if (peaks[i] > peak_[i].load(std::memory_order_relaxed)) {
+            peak_[i].store(peaks[i], std::memory_order_relaxed);
+        }
+        if (peaks[i] >= kClipLevel) clip_[i].store(true, std::memory_order_relaxed);
+    }
+    for (int side = 0; side < 2; ++side) {
+        if (masterPeaks[side] > masterPeak_[side].load(std::memory_order_relaxed)) {
+            masterPeak_[side].store(masterPeaks[side], std::memory_order_relaxed);
+        }
+        if (masterPeaks[side] >= kClipLevel) {
+            masterClip_[side].store(true, std::memory_order_relaxed);
+        }
+    }
+    masterCallbacks_.fetch_add(1, std::memory_order_release);
 }
 
 int Engine::startRecording(const std::string &dir, const std::string &baseName, int bitDepth,
@@ -208,24 +504,32 @@ int Engine::startRecording(const std::string &dir, const std::string &baseName, 
     if (state_.load() != RECO_STATE_READY) return fail(-11, "Already recording");
     if (bitDepth != 16 && bitDepth != 24 && bitDepth != 32) return fail(-12, "Unsupported bit depth");
 
-    splitMono_ = fileMode == RECO_FILES_SPLIT_MONO;
+    const bool tracks = fileMode == RECO_FILES_TRACKS;
+    const int strips = stripCount_.load();
+    if (tracks && strips < 1) return fail(-14, "No channels to record");
+
     writers_.clear();
-    const int fileCount = splitMono_ ? channels_ : 1;
+    const int fileCount = tracks ? strips : 1;
     for (int i = 0; i < fileCount; ++i) {
         std::string path = dir + "/" + baseName;
-        if (splitMono_) path += "_ch" + std::to_string(i + 1);
+        if (tracks) path += "_ch" + std::to_string(i + 1);
         path += ".wav";
         auto writer = std::make_unique<WavWriter>();
-        if (!writer->open(path, sampleRate_, splitMono_ ? 1 : channels_, bitDepth)) {
+        if (!writer->open(path, sampleRate_, tracks ? 1 : 2, bitDepth)) {
             writers_.clear();
             return fail(-13, "Cannot create file: " + path);
         }
         writers_.push_back(std::move(writer));
     }
 
-    diskBuffer_.assign(size_t(sampleRate_) * channels_ / 4, 0.0f);  // 250 ms
-    monoBuffer_.assign(diskBuffer_.size() / channels_, 0.0f);
-    ring_.reset(size_t(sampleRate_) * channels_ * kRingSeconds);
+    // The master callback acts on these only once the state says
+    // "recording", which is set last.
+    const int channels = tracks ? strips : 2;
+    recChannels_.store(channels);
+    recTracks_.store(tracks);
+    diskBuffer_.assign(size_t(sampleRate_) * channels / 4, 0.0f);  // 250 ms
+    monoBuffer_.assign(diskBuffer_.size() / channels, 0.0f);
+    ring_.reset(size_t(sampleRate_) * channels * kRingSeconds);
     recordedFrames_.store(0);
     droppedFrames_.store(0);
 
@@ -233,7 +537,7 @@ int Engine::startRecording(const std::string &dir, const std::string &baseName, 
     writerThread_ = std::thread(&Engine::writerLoop, this);
     state_.store(RECO_STATE_RECORDING);
     LOGI("Recording started: %s/%s (%d-bit, %s)", dir.c_str(), baseName.c_str(), bitDepth,
-         splitMono_ ? "split mono" : "interleaved");
+         tracks ? "separate tracks" : "stereo mix");
     return 0;
 }
 
@@ -254,8 +558,10 @@ void Engine::stopRecording() {
 
 void Engine::stopRecordingLocked() {
     if (state_.load() < RECO_STATE_RECORDING) return;
-    // Stop feeding the ring buffer, then let the writer drain what is left.
+    // Stop feeding the ring buffer, let the callback that is under way
+    // finish, then let the writer drain what is left.
     state_.store(RECO_STATE_READY);
+    waitForMasterCallback();
     writerRunning_.store(false);
     if (writerThread_.joinable()) writerThread_.join();
     for (auto &writer : writers_) writer->close();
@@ -279,14 +585,15 @@ void Engine::writerLoop() {
 }
 
 void Engine::drainToDisk(bool finalPass) {
-    const size_t channels = size_t(channels_);
+    const size_t channels = size_t(recChannels_.load());
+    const bool tracks = recTracks_.load();
     for (;;) {
         // Only whole frames: the producer always writes whole frames.
         size_t available = ring_.availableToRead() / channels * channels;
         if (available == 0) return;
         const size_t count = ring_.read(diskBuffer_.data(), std::min(available, diskBuffer_.size()));
         const size_t frames = count / channels;
-        if (splitMono_) {
+        if (tracks) {
             for (size_t ch = 0; ch < channels; ++ch) {
                 for (size_t f = 0; f < frames; ++f) monoBuffer_[f] = diskBuffer_[f * channels + ch];
                 writers_[ch]->write(monoBuffer_.data(), frames);
