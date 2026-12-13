@@ -277,15 +277,10 @@ class _MasterBlock extends StatelessWidget {
                       const SizedBox(width: RecoSpace.s),
                       Icon(Icons.edit, size: 14, color: dim),
                     ],
-                    const Spacer(),
-                    if (c.droppedFrames > 0) ...[
-                      Text(
-                        'Dropouts',
-                        style: RecoText.label.copyWith(color: ink),
-                      ),
-                      const SizedBox(width: RecoSpace.s),
-                    ],
-                    _FreeTime(controller: c, live: live),
+                    const SizedBox(width: RecoSpace.s),
+                    Expanded(
+                      child: _TakeStatus(controller: c, live: live),
+                    ),
                   ],
                 ),
               ),
@@ -639,31 +634,58 @@ class _FitOrScroll extends StatelessWidget {
   );
 }
 
-/// Recording time the free storage still holds, amber when it runs low.
-class _FreeTime extends StatelessWidget {
-  const _FreeTime({required this.controller, required this.live});
+/// Right side of the take name row: audio lost so far, then who has the
+/// microphone or else how much recording time the storage still holds.
+/// Warnings are amber; on the red block of a running take every word is
+/// white.
+class _TakeStatus extends StatelessWidget {
+  const _TakeStatus({required this.controller, required this.live});
 
   final RecorderController controller;
-
-  /// On the red block of a running take every word is white.
   final bool live;
 
+  /// Shorter losses are not worth a word.
+  static const _minLost = Duration(milliseconds: 100);
+
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<Duration?>(
-    valueListenable: controller.freeTime,
-    builder: (context, left, _) {
-      if (left == null) return const SizedBox.shrink();
-      final low = left < RecorderController.lowStorageTime;
-      final text = '${formatTimeLeft(left)} left';
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      controller.freeTime,
+      controller.lostTime,
+      controller.inputTaken,
+    ]),
+    builder: (context, _) {
+      final lost = controller.lostTime.value;
+      final taken = controller.inputTaken.value;
+      final left = controller.freeTime.value;
+      final parts = <(String, bool)>[
+        if (controller.isTakeActive && lost >= _minLost)
+          ('Lost ${(lost.inMilliseconds / 1000).toStringAsFixed(1)} s', true),
+        if (taken == InputTaken.call)
+          ('Mic taken by a call', true)
+        else if (taken == InputTaken.otherApp)
+          ('Mic taken by another app', true)
+        else if (left != null)
+          (
+            '${formatTimeLeft(left)} left',
+            left < RecorderController.lowStorageTime,
+          ),
+      ];
+      if (parts.isEmpty) return const SizedBox.shrink();
+      final text = parts.map((p) => p.$1).join(' · ');
+      final warn = parts.any((p) => p.$2);
       return Semantics(
-        label: 'Storage holds $text of recording',
+        liveRegion: warn,
+        label: text,
         excludeSemantics: true,
         child: Text(
           text,
+          textAlign: TextAlign.right,
+          overflow: TextOverflow.ellipsis,
           style: RecoText.value.copyWith(
             color: live
                 ? Colors.white
-                : (low ? RecoColors.warm : RecoColors.grey),
+                : (warn ? RecoColors.warm : RecoColors.grey),
           ),
         ),
       );

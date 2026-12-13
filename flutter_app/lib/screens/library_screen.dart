@@ -12,12 +12,22 @@ import '../widgets/waveform.dart';
 import 'process_screen.dart';
 import 'record_screen.dart' show showNameDialog;
 
-/// List of takes with preview playback, rename, share and delete.
+/// List of takes with preview playback, rename, share, save to Music and
+/// delete.
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key, required this.takes, required this.player});
+  const LibraryScreen({
+    super.key,
+    required this.takes,
+    required this.player,
+    this.saveToMusic,
+  });
 
   final TakeRepository takes;
   final SamplePlayer player;
+
+  /// Copies a take into the shared Music folder; returns what to tell the
+  /// user. Null hides the action.
+  final Future<String> Function(Take take)? saveToMusic;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -113,6 +123,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (e) {
       _toast('Cannot share: $e');
     }
+  }
+
+  Future<void> _saveToMusic(Take take) async {
+    final message = await widget.saveToMusic!(take);
+    _toast(message);
   }
 
   Future<void> _delete(Take take) async {
@@ -213,6 +228,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onEdit: () => _edit(take),
                               onRename: () => _rename(take),
                               onShare: () => _share(take),
+                              onSaveToMusic: widget.saveToMusic == null
+                                  ? null
+                                  : () => _saveToMusic(take),
                               onDelete: () => _delete(take),
                             );
                           },
@@ -239,6 +257,7 @@ class _TakeCard extends StatelessWidget {
     required this.onEdit,
     required this.onRename,
     required this.onShare,
+    required this.onSaveToMusic,
     required this.onDelete,
   });
 
@@ -252,6 +271,7 @@ class _TakeCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onRename;
   final VoidCallback onShare;
+  final VoidCallback? onSaveToMusic;
   final VoidCallback onDelete;
 
   @override
@@ -316,19 +336,28 @@ class _TakeCard extends StatelessWidget {
                     value: onShare,
                     child: const Text('Share / export'),
                   ),
+                  if (onSaveToMusic != null)
+                    PopupMenuItem(
+                      value: onSaveToMusic,
+                      child: const Text('Save to Music'),
+                    ),
                   PopupMenuItem(value: onDelete, child: const Text('Delete')),
                 ],
               ),
             ],
           ),
-          if (take.droppedFrames > 0)
+          if (take.droppedFrames > 0 || take.interruptions.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(
                 left: RecoSpace.m,
                 bottom: RecoSpace.xs,
               ),
               child: Text(
-                'Dropouts during recording',
+                [
+                  if (take.droppedFrames > 0) 'Dropouts during recording',
+                  if (take.interruptions.isNotEmpty)
+                    'Microphone taken ${take.interruptions.length == 1 ? 'once' : '${take.interruptions.length} times'}',
+                ].join(' · '),
                 style: RecoText.label.copyWith(color: RecoColors.warm),
               ),
             ),

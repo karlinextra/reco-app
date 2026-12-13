@@ -104,12 +104,43 @@ range). Mute and solo follow the group; pan does not.
 
 ### Device loss
 
-When an interface is unplugged Oboe calls `onErrorAfterClose`; the engine sets
-that source's bit in `reco_lost_sources`, which the controller sees on its next
-poll. Losing source 0 stops the take (the audio captured so far is kept),
-refreshes the device list and reopens the default input. Losing another source
-only closes it: its strips show "No input" and record silence, and the take
-goes on.
+When a stream dies (`ErrorDisconnected`: the device was unplugged, the route
+changed, a call started) Oboe calls `onErrorAfterClose`; the engine sets that
+source's bit in `reco_lost_sources` and notes the time. The controller sees it
+on its next poll.
+
+Losing source 0 during a take: if the device is still listed (or the input is
+the system default), `reco_reopen_master` opens it again at the session's
+rate and the take goes on into the same files; the time without input is
+added to the dropped frames. Only when the device is gone, or will not reopen,
+is the take stopped and saved, with a notice. Outside a take the device list
+is refreshed and the input reopened as before. Losing another source only
+closes it: its strips show "No input" and record silence, and the take goes
+on.
+
+The record screen shows the audio lost so far ("Lost 0.3 s", from
+`reco_get_dropped_frames`) while a take runs.
+
+### Calls and other apps
+
+On Android 10+ a call or a privileged app takes the microphone and the
+others keep running on silence; nothing fails. About once a second the
+controller asks `MainActivity` (`inputStatus`): `AudioManager.mode` says
+whether a phone or VoIP call is on, and `AudioRecordingConfiguration
+.isClientSilenced` whether this app is being fed silence. The record screen
+says "Mic taken by a call" / "by another app", the take goes on, and the
+stretches are stored as `interruptions` (start and end frame) in
+`take.json`; the library marks such takes. On the emulator a call also
+disconnects the input stream, which the reopen above handles.
+
+### Copies in Music
+
+Takes live in the app's external files folder, which Android deletes with
+the app. "Save to Music" (library) and Settings → Keep a copy copy them
+through `MainActivity.exportToMusic` into `Music/Reco/` (separate tracks in
+a folder named after the take) with MediaStore on Android 10+, and as plain
+files with `WRITE_EXTERNAL_STORAGE` (asked for when needed) on Android 8–9.
+The copy runs on a background thread and leaves the original in place.
 
 ## FFI contract
 

@@ -86,6 +86,19 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               _Section(
+                title: 'Keep a copy',
+                hint:
+                    'Takes live in the app\'s own folder, which Android deletes with the app. A copy in ${RecorderController.musicFolder} stays.',
+                child: _Choices<bool>(
+                  values: const [false, true],
+                  selected: settings.copyToMusic,
+                  label: (v) => v
+                      ? 'Also in ${RecorderController.musicFolder}'
+                      : 'App folder only',
+                  onSelected: (v) => settings.copyToMusic = v,
+                ),
+              ),
+              _Section(
                 title: 'Storage',
                 child: SelectableText(
                   takes.root.path,

@@ -65,6 +65,11 @@ abstract class AudioEngine {
     required int channelCount,
   });
 
+  /// Reopens the master (slot 0) after [lostSources] reported it lost, at the
+  /// session's rate, without stopping a take: recording goes on and the time
+  /// without input is added to [droppedFrames]. Returns false on failure.
+  bool reopenMaster({required int deviceId, required int channelCount});
+
   /// Closes one of the sources 1.. ; the master goes with [close].
   void closeSource(int slot);
   void close();

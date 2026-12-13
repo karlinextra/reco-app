@@ -44,8 +44,9 @@ and never commit `.so` files.
 Read `docs/architecture.md` before changing the audio path. The short version:
 
 - **Audio never crosses a platform channel.** Dart talks to the core through
-  `dart:ffi` only. The `reco/platform` MethodChannel is for device listing and
-  the foreground service — things that need Android Java APIs.
+  `dart:ffi` only. The `reco/platform` MethodChannel is for device listing,
+  the foreground service, the microphone status (calls, other apps) and
+  copying takes to Music — things that need Android Java APIs.
 - **`reco_audio.h` and its two bindings (`native_audio_engine.dart`,
   `native_sample_player.dart`) must change
   together.** A mismatched signature is a crash, not a compile error. Update

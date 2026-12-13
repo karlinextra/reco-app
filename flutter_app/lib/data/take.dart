@@ -16,6 +16,7 @@ class Take {
     required this.files,
     this.peaks = const [],
     this.droppedFrames = 0,
+    this.interruptions = const [],
   });
 
   /// Absolute path of the take folder.
@@ -35,6 +36,10 @@ class Take {
   /// Waveform overview: linear peaks 0..1 spread evenly over the take.
   final List<double> peaks;
   final int droppedFrames;
+
+  /// Stretches, as (start, end) frames of the take, while a call or another
+  /// app had the microphone: Android fed the take silence there.
+  final List<(int, int)> interruptions;
 
   Duration get duration => sampleRate > 0
       ? Duration(microseconds: frames * 1000000 ~/ sampleRate)
@@ -56,6 +61,10 @@ class Take {
     'files': files,
     'peaks': [for (final p in peaks) double.parse(p.toStringAsFixed(3))],
     'droppedFrames': droppedFrames,
+    if (interruptions.isNotEmpty)
+      'interruptions': [
+        for (final (start, end) in interruptions) [start, end],
+      ],
   };
 
   Future<void> save() =>
@@ -74,10 +83,14 @@ class Take {
       for (final p in (j['peaks'] as List? ?? const [])) (p as num).toDouble(),
     ],
     droppedFrames: (j['droppedFrames'] as int?) ?? 0,
+    interruptions: [
+      for (final r in (j['interruptions'] as List? ?? const []))
+        ((r as List)[0] as int, r[1] as int),
+    ],
   );
 }
 
-/// Format fields of a WAV file written by the native core (68-byte
+/// Format fields of a WAV file written by the native core (104-byte
 /// WAVE_FORMAT_EXTENSIBLE header, see native_audio/src/wav_writer.cpp).
 class WavInfo {
   const WavInfo(

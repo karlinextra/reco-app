@@ -87,7 +87,11 @@ class _ShellState extends State<_Shell> {
         index: _tab,
         children: [
           RecordScreen(controller: widget.controller),
-          LibraryScreen(takes: widget.takes, player: widget.player),
+          LibraryScreen(
+            takes: widget.takes,
+            player: widget.player,
+            saveToMusic: widget.controller.saveToMusic,
+          ),
           SettingsScreen(controller: widget.controller, takes: widget.takes),
         ],
       ),

@@ -13,6 +13,10 @@ int32_t reco_open_source(int32_t slot, int32_t deviceId, int32_t sampleRate,
     return Engine::instance().openSource(slot, deviceId, sampleRate, channelCount);
 }
 
+int32_t reco_reopen_master(int32_t deviceId, int32_t channelCount) {
+    return Engine::instance().reopenMaster(deviceId, channelCount);
+}
+
 void reco_close_source(int32_t slot) { Engine::instance().closeSource(slot); }
 void reco_close(void) { Engine::instance().close(); }
 

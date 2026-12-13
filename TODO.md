@@ -40,6 +40,11 @@
 - [x] Tape effect, offline: SUBTLE / WARM / LO-FI presets (saturation, head bump, wow and flutter, high cut, hiss)
 - [ ] Tape: tune presets by ear on real recordings; user-adjustable amount
 - [ ] Export to FLAC and AAC (MediaCodec)
+- [x] Live "Lost" time on the record screen (dropouts and input gaps)
+- [x] Copies in Music/Reco: "Save to Music" in the library, optional copy of every take
+- [x] Input stream lost mid-take: reopened on the same device, the take goes on
+- [x] Calls and other apps taking the mic: shown live, kept as interruptions in take.json
+- [ ] Phone check: a real call, another recorder app, headset plug / unplug mid-take; copies surviving an uninstall; Android 8-9 storage permission
 - [ ] Markers during recording
 - [ ] Input monitoring through headphones (off by default — feedback risk)
 - [x] Storage: remaining-time indicator, refuse to start and stop cleanly when the disk is (nearly) full; disk write errors stop the take

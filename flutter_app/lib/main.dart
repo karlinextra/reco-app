@@ -31,6 +31,8 @@ Future<void> main() async {
     settings: settings,
     takes: takes,
     requestPermission: _requestMicrophone,
+    requestStoragePermission: () async =>
+        (await Permission.storage.request()).isGranted,
   );
 
   runApp(

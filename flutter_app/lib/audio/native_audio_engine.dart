@@ -91,6 +91,10 @@ class NativeAudioEngine implements AudioEngine {
     _droppedFrames = _lib.lookupFunction<Int64 Function(), int Function()>(
       'reco_get_dropped_frames',
     );
+    _reopenMaster = _lib
+        .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+          'reco_reopen_master',
+        );
     _writtenFrames = _lib.lookupFunction<Int64 Function(), int Function()>(
       'reco_get_written_frames',
     );
@@ -111,6 +115,7 @@ class NativeAudioEngine implements AudioEngine {
   final DynamicLibrary _lib;
   late final int Function(int, int, int, int) _openSource;
   late final void Function(int) _closeSource;
+  late final int Function(int, int) _reopenMaster;
   late final void Function() _close;
   late final int Function() _getState;
   late final int Function(int) _getSourceChannels;
@@ -149,6 +154,10 @@ class NativeAudioEngine implements AudioEngine {
     required int sampleRate,
     required int channelCount,
   }) => _openSource(slot, deviceId, sampleRate, channelCount) == 0;
+
+  @override
+  bool reopenMaster({required int deviceId, required int channelCount}) =>
+      _reopenMaster(deviceId, channelCount) == 0;
 
   @override
   void closeSource(int slot) => _closeSource(slot);

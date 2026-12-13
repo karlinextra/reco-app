@@ -55,6 +55,34 @@ class InputDevice {
   );
 }
 
+/// Who has the microphone, as far as Android tells apps.
+class InputStatus {
+  const InputStatus({this.silenced = false, this.inCall = false});
+
+  /// Android 10+ feeds this app silence: a call or another app has the mic.
+  final bool silenced;
+
+  /// A phone or VoIP call is going on.
+  final bool inCall;
+
+  static const free = InputStatus();
+}
+
+/// Why copying a take to the Music folder failed.
+class ExportException implements Exception {
+  const ExportException(this.code, this.message);
+
+  /// [noPermission] or [failed].
+  final String code;
+  final String message;
+
+  static const noPermission = 'NO_PERMISSION';
+  static const failed = 'EXPORT_FAILED';
+
+  @override
+  String toString() => message;
+}
+
 /// Calls into MainActivity.kt (channel "reco/platform") for the few things
 /// that need Android Java APIs. Audio data never travels through here.
 class PlatformBridge {
@@ -85,6 +113,46 @@ class PlatformBridge {
       _invokeQuietly('startRecordingService', {'title': title});
 
   Future<void> stopRecordingService() => _invokeQuietly('stopRecordingService');
+
+  /// Null when not running on Android.
+  Future<InputStatus?> inputStatus() async {
+    try {
+      final m = await _channel.invokeMapMethod<String, bool>('inputStatus');
+      if (m == null) return null;
+      return InputStatus(
+        silenced: m['silenced'] ?? false,
+        inCall: m['inCall'] ?? false,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Copies [files] into the shared Music/Reco folder (Music/Reco/[folder]
+  /// when given) as [names]; there they survive uninstalling the app.
+  /// Throws [ExportException].
+  Future<void> exportToMusic({
+    required List<String> files,
+    required List<String> names,
+    String? folder,
+  }) async {
+    try {
+      await _channel.invokeMethod<int>('exportToMusic', {
+        'files': files,
+        'names': names,
+        'folder': folder,
+      });
+    } on MissingPluginException {
+      throw const ExportException(
+        ExportException.failed,
+        'Saving to Music works on Android only',
+      );
+    } on PlatformException catch (e) {
+      throw ExportException(e.code, e.message ?? e.code);
+    }
+  }
 
   Future<void> _invokeQuietly(String method, [Object? args]) async {
     try {

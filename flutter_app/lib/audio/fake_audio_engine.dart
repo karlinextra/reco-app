@@ -36,6 +36,12 @@ class FakeAudioEngine implements AudioEngine {
   /// Free space a test wants the storage to report; null = unknown.
   int? free = 64 * 1024 * 1024 * 1024;
 
+  /// Set by a test: whether [reopenMaster] succeeds.
+  bool reopenWorks = true;
+
+  /// Device id [reopenMaster] was last called with; null = never.
+  int? reopenedDevice;
+
   /// Frames the fake "disk" took; stops growing while [writeError] is set.
   int _written = 0;
 
@@ -57,6 +63,14 @@ class FakeAudioEngine implements AudioEngine {
     }
     sources[slot] = channelCount;
     sourceDevices[slot] = deviceId;
+    return true;
+  }
+
+  @override
+  bool reopenMaster({required int deviceId, required int channelCount}) {
+    if (_state == EngineState.closed || !reopenWorks) return false;
+    reopenedDevice = deviceId;
+    lostSources &= ~1;
     return true;
   }
 
@@ -143,6 +157,7 @@ class FakeAudioEngine implements AudioEngine {
     lastFileMode = fileMode;
     _frames = 0;
     _written = 0;
+    droppedFrames = 0;
     writeError = WriteError.none;
     _state = EngineState.recording;
     return true;
@@ -166,8 +181,9 @@ class FakeAudioEngine implements AudioEngine {
   @override
   int get recordedFrames => _frames;
 
+  /// Set by a test to simulate dropouts.
   @override
-  int get droppedFrames => 0;
+  int droppedFrames = 0;
 
   @override
   int get writtenFrames => _written;

@@ -54,6 +54,11 @@ enum {
 // Returns 0 on success, negative on failure (see reco_last_error()).
 RECO_EXPORT int32_t reco_open_source(int32_t slot, int32_t deviceId, int32_t sampleRate,
                                      int32_t channelCount);
+// Reopens the master (slot 0) after reco_lost_sources() reported it lost,
+// at the session's rate, without stopping a take: recording goes on and the
+// time without input is added to reco_get_dropped_frames(). Other sources are
+// left as they are. Returns 0 on success, negative on failure.
+RECO_EXPORT int32_t reco_reopen_master(int32_t deviceId, int32_t channelCount);
 // Closes one of the sources 1.. (the master is closed by reco_close()).
 RECO_EXPORT void reco_close_source(int32_t slot);
 RECO_EXPORT void reco_close(void);

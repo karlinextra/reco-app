@@ -35,6 +35,10 @@ public:
 
     int openSource(int slot, int deviceId, int sampleRate, int channelCount);
     void closeSource(int slot);
+    // Reopens the master's stream on `deviceId` at the session's rate after it
+    // was lost, without stopping a take: the take goes on, and the time the
+    // input was gone is counted as dropped frames.
+    int reopenMaster(int deviceId, int channelCount);
     void close();
 
     int state() const { return state_.load(); }
@@ -78,6 +82,8 @@ private:
         int channels = 0;
         std::atomic<bool> active{false};
         std::atomic<bool> lost{false};
+        // steady_clock time (ns) the stream was reported lost; 0 = not lost.
+        std::atomic<int64_t> lostAtNs{0};
 
         // Sources 1.. only. Producer: this source's callback. Consumer: the
         // master callback.

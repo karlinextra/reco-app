@@ -20,6 +20,17 @@ enum RecorderStatus {
 
 enum PermissionOutcome { granted, denied, blocked }
 
+/// Who, if anyone, has taken the microphone away from Reco.
+enum InputTaken {
+  none,
+
+  /// A phone or VoIP call.
+  call,
+
+  /// Another app (Android 10+ gives the mic to the newest or privileged one).
+  otherApp,
+}
+
 /// UI-side state of one mixer strip. The engine holds the same values.
 class ChannelStrip {
   ChannelStrip({required this.source, required this.channel, this.pan = 0});
@@ -93,6 +104,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     required this.settings,
     required this.takes,
     required this.requestPermission,
+    this.requestStoragePermission,
   });
 
   final AudioEngine engine;
@@ -100,6 +112,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   final AppSettings settings;
   final TakeRepository takes;
   final Future<PermissionOutcome> Function() requestPermission;
+
+  /// Asks for storage access to save to Music on Android 9 and older; true
+  /// when granted. Null: nothing to ask.
+  final Future<bool> Function()? requestStoragePermission;
+
+  /// Folder under Music where takes are saved.
+  static const musicFolder = 'Music/Reco';
 
   static const _tick = Duration(milliseconds: 33);
   static const _meterFallDbPerTick = 0.9; // ~27 dB/s
@@ -131,6 +150,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   /// Recording time the free storage still holds at the current format;
   /// null when the free space is unknown.
   final freeTime = ValueNotifier<Duration?>(null);
+
+  /// Audio of the current take that never reached it: dropouts, and the time
+  /// the input was gone while it was reopened.
+  final lostTime = ValueNotifier<Duration>(Duration.zero);
+
+  /// Whether a call or another app has the microphone (read about once a
+  /// second). Android keeps the stream running and feeds it silence.
+  final inputTaken = ValueNotifier<InputTaken>(InputTaken.none);
 
   /// One-off messages for the user (a take stopped because the disk is full,
   /// ...). The app shell shows each one and sets it back to null.
@@ -168,6 +195,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// A storage stop is under way; keeps the poll from starting another.
   bool _stoppingForStorage = false;
+
+  /// Finished interruptions of the current take, in frames.
+  final List<(int, int)> _interruptions = [];
+
+  /// Frame where the running interruption began; null when there is none.
+  int? _interruptedAt;
+  bool _inputCheckBusy = false;
 
   EngineState get state => engine.state;
   bool get isRecording => state == EngineState.recording;
@@ -559,6 +593,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       }
       _takeStarted = DateTime.now();
       _takePeaks.clear();
+      _interruptions.clear();
+      _interruptedAt = inputTaken.value == InputTaken.none ? null : 0;
+      lostTime.value = Duration.zero;
       elapsed.value = Duration.zero;
       await bridge.startRecordingService(takeName);
       notifyListeners();
@@ -589,6 +626,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       final baseName = _takeBaseName!;
       // What the files hold: less than was recorded if the disk failed.
       final frames = engine.writtenFrames;
+      if (_interruptedAt != null) {
+        _interruptions.add((_interruptedAt!, frames));
+        _interruptedAt = null;
+      }
       Take? take;
       if (frames == 0) {
         await takes.discardDir(baseName);
@@ -607,8 +648,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
               : ['$baseName.wav'],
           peaks: _downsample(_takePeaks, _savedPeakBuckets),
           droppedFrames: engine.droppedFrames,
+          interruptions: List.of(_interruptions),
         );
         await takes.add(take);
+        if (settings.copyToMusic) unawaited(_autoCopy(take));
       }
       if (engine.writeError != WriteError.none && !_stoppingForStorage) {
         notice.value = _writeErrorText(engine.writeError, take);
@@ -686,6 +729,12 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _checkStorage();
     if (isTakeActive && sampleRate > 0) {
+      final lost = engine.droppedFrames;
+      if (lost * 10 ~/ sampleRate != lostTime.value.inMilliseconds ~/ 100) {
+        lostTime.value = Duration(microseconds: lost * 1000000 ~/ sampleRate);
+      }
+    }
+    if (isTakeActive && sampleRate > 0) {
       final now = Duration(
         milliseconds: engine.recordedFrames * 1000 ~/ sampleRate,
       );
@@ -716,6 +765,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (++_freeSpaceAge < _freeSpaceTicks) return;
     _freeSpaceAge = 0;
+    unawaited(_checkInput());
     final free = engine.freeBytes(takes.root.path);
     final rate = _bytesPerSecond;
     freeTime.value = free == null || rate <= 0
@@ -754,11 +804,96 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The main input was unplugged: keep what was recorded and fall back to
   /// another input.
+  /// The main input's stream died. During a take it is reopened on the same
+  /// device and the take goes on (the gap counts as lost time); only when the
+  /// device is gone, or will not reopen, is the take stopped and saved.
   Future<void> _recoverFromLostStream() async {
     _timer?.cancel();
-    if (isTakeActive) await stopRecording();
+    if (isTakeActive) {
+      final wanted = device;
+      await refreshDevices();
+      final present = wanted.id == 0 || devices.any((d) => d.id == wanted.id);
+      if (present &&
+          engine.reopenMaster(
+            deviceId: wanted.id,
+            channelCount: wanted.preferredChannels,
+          )) {
+        _timer = Timer.periodic(_tick, (_) => _poll());
+        return;
+      }
+      final take = await stopRecording();
+      notice.value = take == null
+          ? 'The input was lost: the take was stopped.'
+          : 'The input was lost: the take was stopped. Saved ${take.name}.';
+    }
     await refreshDevices();
     _openSources();
+  }
+
+  /// Asks Android who has the microphone and keeps [inputTaken] and the
+  /// take's interruptions up to date.
+  Future<void> _checkInput() async {
+    if (_inputCheckBusy) return;
+    _inputCheckBusy = true;
+    try {
+      final status = await bridge.inputStatus();
+      final taken = status == null
+          ? InputTaken.none
+          : status.inCall
+          ? InputTaken.call
+          : status.silenced
+          ? InputTaken.otherApp
+          : InputTaken.none;
+      if (taken == inputTaken.value) return;
+      inputTaken.value = taken;
+      if (!isTakeActive) return;
+      final frame = engine.recordedFrames;
+      if (taken != InputTaken.none) {
+        _interruptedAt ??= frame;
+      } else if (_interruptedAt != null) {
+        _interruptions.add((_interruptedAt!, frame));
+        _interruptedAt = null;
+      }
+    } finally {
+      _inputCheckBusy = false;
+    }
+  }
+
+  /// Copies [take] into Music/Reco; returns what to tell the user.
+  Future<String> saveToMusic(Take take) async {
+    final safe = take.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final base = safe.isEmpty ? 'Take' : safe;
+    final many = take.files.length > 1;
+    final names = [
+      for (var i = 0; i < take.files.length; i++)
+        many ? '${base}_ch${i + 1}.wav' : '$base.wav',
+    ];
+    Future<void> copy() => bridge.exportToMusic(
+      files: take.filePaths,
+      names: names,
+      folder: many ? base : null,
+    );
+    try {
+      try {
+        await copy();
+      } on ExportException catch (e) {
+        final ask = requestStoragePermission;
+        if (e.code != ExportException.noPermission || ask == null) rethrow;
+        if (!await ask()) {
+          return 'Storage access is needed to save to $musicFolder.';
+        }
+        await copy();
+      }
+      return 'Saved ${take.name} to $musicFolder.';
+    } on ExportException catch (e) {
+      return 'Cannot save to $musicFolder: ${e.message}';
+    }
+  }
+
+  Future<void> _autoCopy(Take take) async {
+    final message = await saveToMusic(take);
+    // Success is the normal case and needs no word; a failure does.
+    if (!message.startsWith('Saved')) notice.value = message;
   }
 
   void _onDevicesChanged() {
@@ -806,6 +941,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     engine.close();
     elapsed.dispose();
     freeTime.dispose();
+    lostTime.dispose();
+    inputTaken.dispose();
     notice.dispose();
     meters.dispose();
     super.dispose();

@@ -34,6 +34,11 @@ class AppSettings extends ChangeNotifier {
       )];
   set font(AppFont v) => _set(() => _prefs.setInt('font', v.index));
 
+  /// Copy every finished take into the shared Music/Reco folder, where it
+  /// survives uninstalling the app.
+  bool get copyToMusic => _prefs.getBool('copyToMusic') ?? false;
+  set copyToMusic(bool v) => _set(() => _prefs.setBool('copyToMusic', v));
+
   /// [InputDevice.key] of the last chosen input, empty = system default.
   String get deviceKey => _prefs.getString('deviceKey') ?? '';
   set deviceKey(String v) => _set(() => _prefs.setString('deviceKey', v));

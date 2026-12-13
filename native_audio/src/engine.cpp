@@ -234,6 +234,52 @@ void Engine::closeSourceLocked(int slot) {
     if (wasActive && slot != 0) waitForMasterCallback();
     source.channels = 0;
     source.lost.store(false);
+    source.lostAtNs.store(0);
+}
+
+int Engine::reopenMaster(int deviceId, int channelCount) {
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (state_.load() == RECO_STATE_CLOSED) return fail(-10, "Input stream is not open");
+    Source &master = sources_[0];
+    master.active.store(false);
+    if (master.stream) {
+        master.stream->stop();
+        master.stream->close();
+        master.stream.reset();
+    }
+    // The rate is the session's: the writer's files are already that rate.
+    // Oboe converts if the device now runs at another one.
+    const int result = openStream(master, deviceId, sampleRate_, channelCount);
+    if (result != 0) return result;
+    if (master.stream->getSampleRate() != sampleRate_) {
+        master.stream->close();
+        master.stream.reset();
+        return fail(-5, "The input came back at another sample rate");
+    }
+
+    // While the master was gone nothing reached the take: count that time
+    // as lost, so the UI and take.json say so.
+    const int64_t lostAt = master.lostAtNs.exchange(0);
+    if (lostAt > 0 && state_.load() == RECO_STATE_RECORDING) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+        const int64_t gap = std::max<int64_t>(0, now - lostAt) * sampleRate_ / 1000000000;
+        droppedFrames_.fetch_add(gap);
+    }
+
+    master.lost.store(false);
+    master.active.store(true);
+    const oboe::Result started = master.stream->requestStart();
+    if (started != oboe::Result::OK) {
+        master.active.store(false);
+        master.stream->close();
+        master.stream.reset();
+        master.lost.store(true);
+        return fail(-3, std::string("Cannot restart input stream: ") + oboe::convertToText(started));
+    }
+    LOGI("Input stream reopened: device=%d channels=%d", deviceId, master.channels);
+    return 0;
 }
 
 void Engine::closeSource(int slot) {
@@ -312,6 +358,9 @@ oboe::DataCallbackResult Engine::Source::onAudioReady(oboe::AudioStream *, void 
 void Engine::Source::onErrorAfterClose(oboe::AudioStream *, oboe::Result error) {
     // Typically the device was unplugged. The UI polls lostSources().
     LOGE("Input stream %d lost: %s", slot, oboe::convertToText(error));
+    lostAtNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                       .count());
     lost.store(true);
 }
 

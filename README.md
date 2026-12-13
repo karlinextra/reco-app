@@ -62,6 +62,11 @@ by running the app on a device or emulator.
 device's shared storage — reachable over USB. Each take folder holds the WAV
 file(s) and a `take.json` with the name, format and waveform overview.
 
+That folder belongs to the app and Android deletes it when the app is
+uninstalled. "Save to Music" in the library, or Settings → Keep a copy →
+"Also in Music/Reco" for every take, puts a copy in `Music/Reco/`, which
+stays.
+
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md) — how the pieces fit, threading, the FFI contract
