@@ -42,8 +42,9 @@
 - [ ] Export to FLAC and AAC (MediaCodec)
 - [ ] Markers during recording
 - [ ] Input monitoring through headphones (off by default — feedback risk)
-- [ ] Storage: free-space / remaining-time indicator, stop cleanly when full
-- [ ] RF64 for takes over 4 GB
+- [x] Storage: remaining-time indicator, refuse to start and stop cleanly when the disk is (nearly) full; disk write errors stop the take
+- [x] RF64 for takes over 4 GB (header grows into RF64 in place)
+- [ ] Storage: check the auto-stop and an RF64 take (> 4 GB) on a real phone
 - [ ] Channel naming and stereo linking
 - [ ] Per-channel waveform overview in the library
 

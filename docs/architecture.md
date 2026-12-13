@@ -45,8 +45,16 @@ to 16 **strips**, which are summed into a stereo master.
    (`RECO_FILES_MIX`) or one channel per strip, after gain and before pan
    (`RECO_FILES_TRACKS`).
 4. The writer thread wakes every 20 ms, drains the ring buffer and writes WAV
-   data (one stereo file, or one mono file per strip). Every 2 s it rewrites
-   the WAV headers so an interrupted take is still playable.
+   data (one stereo file, or one mono file per strip). Every 2 s it flushes
+   and rewrites the WAV headers so an interrupted take is still playable.
+   A failed write or flush (`ENOSPC` included) sets `reco_get_write_error`;
+   from then on the audio is drained and discarded, and
+   `reco_get_written_frames` stays at what the files really hold.
+   `RecorderController` sees the error on its next poll, stops the take and
+   saves it with that frame count. It also reads the free space
+   (`reco_get_free_bytes`, statvfs) about once a second: the record screen
+   shows the recording time left, a take does not start with less than
+   128 MB free and stops on its own below 64 MB, before the disk is full.
 5. `reco_stop_recording` flips the state, joins the writer thread after a final
    drain, and closes the files.
 
@@ -125,8 +133,14 @@ transients.
 was cut short; `TakeRepository.refresh` rebuilds the metadata from the WAV
 header and the file size. Renaming edits only `name` in the JSON.
 
-WAV files use the `WAVE_FORMAT_EXTENSIBLE` header (68 bytes) and are limited to
-4 GB; RF64 is on the roadmap.
+WAV files have a 104-byte header: `RIFF`, a 28-byte `JUNK` chunk, a
+`WAVE_FORMAT_EXTENSIBLE` fmt chunk and the data chunk header. When a file
+grows past 4 GB the header is rewritten in place as RF64 (EBU Tech 3306):
+`RIFF` becomes `RF64`, `JUNK` becomes `ds64` with the 64-bit sizes, and the
+32-bit size fields read `0xFFFFFFFF`. Readers (`WavInfo.parse`,
+`parseWav` in `player.cpp`) walk the chunks to the data chunk, so takes
+recorded with the older 68-byte header still open, and take the data size
+from the file length.
 
 ## UI update model
 
@@ -152,7 +166,7 @@ captured frames, so it is exact and stops during pause.
 Editing happens after the fact and in Dart, not in the native core:
 `take_processor.dart` reads the take's WAV file(s) in 32k-frame chunks, applies
 crop, raised-cosine fades and a peak normalisation gain, and writes new files
-with the same 68-byte header the native writer produces. It runs in a
+with the same 104-byte header the native writer produces (`wavHeader`). It runs in a
 background isolate (`Isolate.run`) so the UI stays responsive.
 
 Edits are non-destructive at the take level: the result is a new take folder,

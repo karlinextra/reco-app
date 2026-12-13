@@ -50,6 +50,29 @@ class _Shell extends StatefulWidget {
 class _ShellState extends State<_Shell> {
   int _tab = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.notice.addListener(_showNotice);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.notice.removeListener(_showNotice);
+    super.dispose();
+  }
+
+  /// Shows the controller's one-off messages on whichever tab is open: a take
+  /// may stop on its own (full storage) while the user looks at the library.
+  void _showNotice() {
+    final message = widget.controller.notice.value;
+    if (message == null || !mounted) return;
+    widget.controller.notice.value = null;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   static const _tabs = [
     (Icons.fiber_manual_record, 'Record'),
     (Icons.graphic_eq, 'Library'),

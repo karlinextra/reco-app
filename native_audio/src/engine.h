@@ -61,6 +61,11 @@ public:
 
     int64_t recordedFrames() const { return recordedFrames_.load(); }
     int64_t droppedFrames() const { return droppedFrames_.load(); }
+    // Frames that reached every file of the take; behind recordedFrames()
+    // only while the writer catches up, or for good after a write error.
+    int64_t writtenFrames() const { return writtenFrames_.load(); }
+    // RECO_WRITE_OK, or why the disk stopped taking the take.
+    int writeError() const { return writeError_.load(); }
     const char *lastError() const { return lastError_.c_str(); }
 
 private:
@@ -98,6 +103,8 @@ private:
     void mix(const float *input, int32_t numFrames);
     void pull(Source &source, int frames);
     void writerLoop();
+    // Records why a write failed (from errno); the first failure wins.
+    void failWrite();
     void drainToDisk(bool finalPass);
     void stopRecordingLocked();
     int fail(int code, const std::string &message);
@@ -133,6 +140,8 @@ private:
     std::vector<float> trackScratch_;  // master callback, one chunk of strips
     std::atomic<int64_t> recordedFrames_{0};
     std::atomic<int64_t> droppedFrames_{0};
+    std::atomic<int64_t> writtenFrames_{0};
+    std::atomic<int> writeError_{RECO_WRITE_OK};
 
     std::thread writerThread_;
     std::atomic<bool> writerRunning_{false};

@@ -9,6 +9,18 @@ library;
 
 enum EngineState { closed, ready, recording, paused }
 
+/// Why the disk stopped taking a take. Values match RECO_WRITE_* in
+/// reco_audio.h.
+enum WriteError {
+  none,
+
+  /// No space left on the storage (or the quota is used up).
+  diskFull,
+
+  /// Any other write failure.
+  failed,
+}
+
 /// What a take holds on disk. Values match RECO_FILES_* in reco_audio.h.
 enum FileMode {
   /// One stereo WAV: the master, with gain and pan applied.
@@ -96,5 +108,16 @@ abstract class AudioEngine {
 
   int get recordedFrames;
   int get droppedFrames;
+
+  /// Frames that reached the take's files: [recordedFrames] once a take has
+  /// stopped, unless the disk failed — then what the files really hold.
+  int get writtenFrames;
+
+  /// Set when the disk stopped taking the current (or last) take. The take
+  /// keeps running until it is stopped, but nothing more is saved.
+  WriteError get writeError;
+
+  /// Free bytes on the storage holding [path]; null when unknown.
+  int? freeBytes(String path);
   String get lastError;
 }

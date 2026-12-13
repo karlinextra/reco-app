@@ -107,6 +107,19 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   static const _clipTicks = 60; // 2 s
   static const _savedPeakBuckets = 300;
 
+  /// A take stops while this much is still free, so the last header refresh,
+  /// take.json and the system itself still find room.
+  static const storageReserveBytes = 64 * 1024 * 1024;
+
+  /// A take does not start with less than this free (two reserves).
+  static const _minFreeToStartBytes = 2 * storageReserveBytes;
+
+  /// Free space is read about once a second, not at meter rate.
+  static const _freeSpaceTicks = 30;
+
+  /// Below this much recording time left the record screen warns.
+  static const lowStorageTime = Duration(minutes: 10);
+
   /// More strips than this do not fit a phone screen side by side.
   static const maxStrips = 8;
   static const minGainDb = -24.0;
@@ -114,6 +127,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   final meters = Meters();
   final elapsed = ValueNotifier<Duration>(Duration.zero);
+
+  /// Recording time the free storage still holds at the current format;
+  /// null when the free space is unknown.
+  final freeTime = ValueNotifier<Duration?>(null);
+
+  /// One-off messages for the user (a take stopped because the disk is full,
+  /// ...). The app shell shows each one and sets it back to null.
+  final notice = ValueNotifier<String?>(null);
 
   RecorderStatus status = RecorderStatus.starting;
   String errorMessage = '';
@@ -143,6 +164,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   FileMode _takeFileMode = FileMode.mix;
   int _takeTracks = 0;
   bool _busy = false;
+  int _freeSpaceAge = _freeSpaceTicks;
+
+  /// A storage stop is under way; keeps the poll from starting another.
+  bool _stoppingForStorage = false;
 
   EngineState get state => engine.state;
   bool get isRecording => state == EngineState.recording;
@@ -507,6 +532,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (_busy || status != RecorderStatus.ready || state != EngineState.ready) {
       return;
     }
+    final free = engine.freeBytes(takes.root.path);
+    if (free != null && free < _minFreeToStartBytes) {
+      notice.value = 'Not enough free storage to record.';
+      return;
+    }
     _busy = true;
     try {
       final baseName = await takes.nextBaseName();
@@ -557,7 +587,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       await bridge.stopRecordingService();
 
       final baseName = _takeBaseName!;
-      final frames = engine.recordedFrames;
+      // What the files hold: less than was recorded if the disk failed.
+      final frames = engine.writtenFrames;
       Take? take;
       if (frames == 0) {
         await takes.discardDir(baseName);
@@ -578,6 +609,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           droppedFrames: engine.droppedFrames,
         );
         await takes.add(take);
+      }
+      if (engine.writeError != WriteError.none && !_stoppingForStorage) {
+        notice.value = _writeErrorText(engine.writeError, take);
       }
       await _prepareNextTakeName();
       return take;
@@ -650,6 +684,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (isRecording) {
       _takePeaks.add(master);
     }
+    _checkStorage();
     if (isTakeActive && sampleRate > 0) {
       final now = Duration(
         milliseconds: engine.recordedFrames * 1000 ~/ sampleRate,
@@ -659,6 +694,58 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     meters._notify();
+  }
+
+  /// Bytes a second of the take (or of the next one) needs on disk.
+  int get _bytesPerSecond {
+    final tracks = isTakeActive
+        ? _takeFileMode == FileMode.tracks
+        : settings.fileMode == FileMode.tracks;
+    final channels = tracks ? (isTakeActive ? _takeTracks : strips.length) : 2;
+    return sampleRate * math.max(channels, 1) * settings.bitDepth ~/ 8;
+  }
+
+  /// Stops the take when the disk fails or is about to be full, and keeps
+  /// [freeTime] current.
+  void _checkStorage() {
+    if (isTakeActive &&
+        !_stoppingForStorage &&
+        engine.writeError != WriteError.none) {
+      _stopForStorage(_writeErrorText(engine.writeError, null));
+      return;
+    }
+    if (++_freeSpaceAge < _freeSpaceTicks) return;
+    _freeSpaceAge = 0;
+    final free = engine.freeBytes(takes.root.path);
+    final rate = _bytesPerSecond;
+    freeTime.value = free == null || rate <= 0
+        ? null
+        : Duration(seconds: math.max(0, free - storageReserveBytes) ~/ rate);
+    if (isTakeActive &&
+        !_stoppingForStorage &&
+        free != null &&
+        free < storageReserveBytes) {
+      _stopForStorage('Storage is almost full: the take was stopped.');
+    }
+  }
+
+  Future<void> _stopForStorage(String message) async {
+    _stoppingForStorage = true;
+    try {
+      final take = await stopRecording();
+      notice.value = take == null ? message : '$message Saved ${take.name}.';
+    } finally {
+      _stoppingForStorage = false;
+      // Read the free space again on the next tick.
+      _freeSpaceAge = _freeSpaceTicks;
+    }
+  }
+
+  static String _writeErrorText(WriteError error, Take? saved) {
+    final what = error == WriteError.diskFull
+        ? 'Storage is full: the take was stopped.'
+        : 'Cannot write to storage: the take was stopped.';
+    return saved == null ? what : '$what Saved ${saved.name}.';
   }
 
   static double _toDb(double linear) => linear <= 0.001
@@ -718,6 +805,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     engine.close();
     elapsed.dispose();
+    freeTime.dispose();
+    notice.dispose();
     meters.dispose();
     super.dispose();
   }

@@ -277,13 +277,15 @@ class _MasterBlock extends StatelessWidget {
                       const SizedBox(width: RecoSpace.s),
                       Icon(Icons.edit, size: 14, color: dim),
                     ],
+                    const Spacer(),
                     if (c.droppedFrames > 0) ...[
-                      const Spacer(),
                       Text(
                         'Dropouts',
                         style: RecoText.label.copyWith(color: ink),
                       ),
+                      const SizedBox(width: RecoSpace.s),
                     ],
+                    _FreeTime(controller: c, live: live),
                   ],
                 ),
               ),
@@ -635,4 +637,44 @@ class _FitOrScroll extends StatelessWidget {
             child: SizedBox(height: _minHeight, child: child),
           ),
   );
+}
+
+/// Recording time the free storage still holds, amber when it runs low.
+class _FreeTime extends StatelessWidget {
+  const _FreeTime({required this.controller, required this.live});
+
+  final RecorderController controller;
+
+  /// On the red block of a running take every word is white.
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Duration?>(
+    valueListenable: controller.freeTime,
+    builder: (context, left, _) {
+      if (left == null) return const SizedBox.shrink();
+      final low = left < RecorderController.lowStorageTime;
+      final text = '${formatTimeLeft(left)} left';
+      return Semantics(
+        label: 'Storage holds $text of recording',
+        excludeSemantics: true,
+        child: Text(
+          text,
+          style: RecoText.value.copyWith(
+            color: live
+                ? Colors.white
+                : (low ? RecoColors.warm : RecoColors.grey),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// "2 h 05 min", "42 min", "<1 min".
+String formatTimeLeft(Duration d) {
+  if (d.inMinutes < 1) return '<1 min';
+  if (d.inHours < 1) return '${d.inMinutes} min';
+  final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+  return '${d.inHours} h $minutes min';
 }

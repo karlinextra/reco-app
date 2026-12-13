@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cerrno>
 #include <cstring>
 
 #include <android/log.h>
@@ -532,6 +533,8 @@ int Engine::startRecording(const std::string &dir, const std::string &baseName, 
     ring_.reset(size_t(sampleRate_) * channels * kRingSeconds);
     recordedFrames_.store(0);
     droppedFrames_.store(0);
+    writtenFrames_.store(0);
+    writeError_.store(RECO_WRITE_OK);
 
     writerRunning_.store(true);
     writerThread_ = std::thread(&Engine::writerLoop, this);
@@ -564,10 +567,21 @@ void Engine::stopRecordingLocked() {
     waitForMasterCallback();
     writerRunning_.store(false);
     if (writerThread_.joinable()) writerThread_.join();
-    for (auto &writer : writers_) writer->close();
+    for (auto &writer : writers_) {
+        if (!writer->close()) failWrite();
+    }
     writers_.clear();
     LOGI("Recording stopped: %lld frames, %lld dropped", (long long)recordedFrames_.load(),
          (long long)droppedFrames_.load());
+}
+
+void Engine::failWrite() {
+    const int err = errno;
+    const int code = (err == ENOSPC || err == EDQUOT) ? RECO_WRITE_DISK_FULL : RECO_WRITE_FAILED;
+    int expected = RECO_WRITE_OK;
+    if (writeError_.compare_exchange_strong(expected, code)) {
+        LOGE("Write failed: %s", std::strerror(err));
+    }
 }
 
 void Engine::writerLoop() {
@@ -575,8 +589,10 @@ void Engine::writerLoop() {
     while (writerRunning_.load()) {
         drainToDisk(false);
         const auto now = std::chrono::steady_clock::now();
-        if (now - lastFlush >= kHeaderFlushInterval) {
-            for (auto &writer : writers_) writer->flushHeader();
+        if (now - lastFlush >= kHeaderFlushInterval && writeError_.load() == RECO_WRITE_OK) {
+            for (auto &writer : writers_) {
+                if (!writer->flushHeader()) failWrite();
+            }
             lastFlush = now;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -593,13 +609,25 @@ void Engine::drainToDisk(bool finalPass) {
         if (available == 0) return;
         const size_t count = ring_.read(diskBuffer_.data(), std::min(available, diskBuffer_.size()));
         const size_t frames = count / channels;
-        if (tracks) {
-            for (size_t ch = 0; ch < channels; ++ch) {
-                for (size_t f = 0; f < frames; ++f) monoBuffer_[f] = diskBuffer_[f * channels + ch];
-                writers_[ch]->write(monoBuffer_.data(), frames);
+        // After a failed write the audio is still drained, so the ring does
+        // not overflow, but it goes nowhere: the UI stops the take.
+        if (writeError_.load() == RECO_WRITE_OK) {
+            bool ok = true;
+            if (tracks) {
+                for (size_t ch = 0; ch < channels && ok; ++ch) {
+                    for (size_t f = 0; f < frames; ++f) {
+                        monoBuffer_[f] = diskBuffer_[f * channels + ch];
+                    }
+                    ok = writers_[ch]->write(monoBuffer_.data(), frames);
+                }
+            } else {
+                ok = writers_[0]->write(diskBuffer_.data(), frames);
             }
-        } else {
-            writers_[0]->write(diskBuffer_.data(), frames);
+            if (ok) {
+                writtenFrames_.fetch_add(int64_t(frames));
+            } else {
+                failWrite();
+            }
         }
         if (!finalPass && count < diskBuffer_.size()) return;
     }

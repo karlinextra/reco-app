@@ -35,6 +35,13 @@ enum {
                             // <base>_ch1.wav ...
 };
 
+// Disk errors of a take, returned by reco_get_write_error().
+enum {
+    RECO_WRITE_OK = 0,
+    RECO_WRITE_DISK_FULL = 1,  // ENOSPC / EDQUOT
+    RECO_WRITE_FAILED = 2,     // any other write error
+};
+
 // The engine is a small mixer: sources (input devices) feed strips, strips
 // are summed into a stereo master.
 //
@@ -90,6 +97,16 @@ RECO_EXPORT void reco_stop_recording(void);
 RECO_EXPORT int64_t reco_get_recorded_frames(void);
 // Frames dropped because the disk writer could not keep up.
 RECO_EXPORT int64_t reco_get_dropped_frames(void);
+// Frames that reached the take's files. Equal to reco_get_recorded_frames()
+// once a take has stopped, unless the disk failed; then it is what the files
+// really hold.
+RECO_EXPORT int64_t reco_get_written_frames(void);
+// Why the disk stopped taking the current (or last) take, RECO_WRITE_*.
+// Set by the writer thread; the take keeps running until it is stopped, but
+// nothing more reaches the files.
+RECO_EXPORT int32_t reco_get_write_error(void);
+// Free bytes on the file system holding `path`, or -1 if it cannot be read.
+RECO_EXPORT int64_t reco_get_free_bytes(const char *path);
 
 // Human readable description of the last failure. Valid until the next call.
 RECO_EXPORT const char *reco_last_error(void);

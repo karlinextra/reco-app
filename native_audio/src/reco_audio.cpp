@@ -1,6 +1,8 @@
 // C API wrappers around Engine. See include/reco_audio.h for the contract.
 #include "reco_audio.h"
 
+#include <sys/statvfs.h>
+
 #include "engine.h"
 #include "player.h"
 
@@ -46,6 +48,15 @@ void reco_stop_recording(void) { Engine::instance().stopRecording(); }
 
 int64_t reco_get_recorded_frames(void) { return Engine::instance().recordedFrames(); }
 int64_t reco_get_dropped_frames(void) { return Engine::instance().droppedFrames(); }
+int64_t reco_get_written_frames(void) { return Engine::instance().writtenFrames(); }
+int32_t reco_get_write_error(void) { return Engine::instance().writeError(); }
+
+int64_t reco_get_free_bytes(const char *path) {
+    struct statvfs st {};
+    if (!path || statvfs(path, &st) != 0) return -1;
+    // f_bavail: blocks an unprivileged app may still use.
+    return int64_t(st.f_bavail) * int64_t(st.f_frsize);
+}
 
 const char *reco_last_error(void) { return Engine::instance().lastError(); }
 

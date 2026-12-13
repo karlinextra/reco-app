@@ -16,8 +16,43 @@
 
 namespace {
 
-// Size of the header written by WavWriter; the samples start right after it.
-const size_t kWavHeaderSize = 68;
+// Smallest file that can hold RIFF, fmt and data chunk headers.
+const size_t kMinWavSize = 44;
+
+struct WavLayout {
+    uint16_t channels = 0;
+    uint32_t rate = 0;
+    uint16_t bits = 0;
+    size_t dataOffset = 0;
+};
+
+// Walks the chunks of a RIFF / RF64 WAVE file to the fmt and data chunks.
+// Reads both the 68-byte header of older takes and the 104-byte one
+// WavWriter writes now (with a JUNK / ds64 chunk). The data size is taken
+// from the file length, not the header, which may be stale after a crash.
+bool parseWav(const uint8_t *bytes, size_t size, WavLayout &out) {
+    if ((std::memcmp(bytes, "RIFF", 4) != 0 && std::memcmp(bytes, "RF64", 4) != 0) ||
+        std::memcmp(bytes + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+    bool haveFormat = false;
+    size_t pos = 12;
+    while (pos + 8 <= size) {
+        uint32_t chunkSize;
+        std::memcpy(&chunkSize, bytes + pos + 4, 4);
+        if (std::memcmp(bytes + pos, "fmt ", 4) == 0 && chunkSize >= 16 && pos + 24 <= size) {
+            std::memcpy(&out.channels, bytes + pos + 10, 2);
+            std::memcpy(&out.rate, bytes + pos + 12, 4);
+            std::memcpy(&out.bits, bytes + pos + 22, 2);
+            haveFormat = true;
+        } else if (std::memcmp(bytes + pos, "data", 4) == 0) {
+            out.dataOffset = pos + 8;
+            return haveFormat && out.dataOffset < size;
+        }
+        pos += 8 + size_t(chunkSize) + (chunkSize & 1);
+    }
+    return false;
+}
 
 // Smoothing of the speed itself while held.
 const double kHandSmoothSeconds = 0.004;
@@ -121,7 +156,7 @@ int Player::load(const std::string &path) {
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return fail(-30, "Cannot open " + path);
     struct stat st {};
-    if (fstat(fd, &st) != 0 || size_t(st.st_size) <= kWavHeaderSize) {
+    if (fstat(fd, &st) != 0 || size_t(st.st_size) <= kMinWavSize) {
         ::close(fd);
         return fail(-31, "Not a Reco WAV file: " + path);
     }
@@ -130,26 +165,21 @@ int Player::load(const std::string &path) {
     if (map == MAP_FAILED) return fail(-32, "Cannot map " + path);
 
     const uint8_t *bytes = static_cast<const uint8_t *>(map);
-    uint16_t channels, bits;
-    uint32_t rate;
-    std::memcpy(&channels, bytes + 22, 2);
-    std::memcpy(&rate, bytes + 24, 4);
-    std::memcpy(&bits, bytes + 34, 2);
-    const bool known = std::memcmp(bytes, "RIFF", 4) == 0 && std::memcmp(bytes + 8, "WAVE", 4) == 0 &&
-                       std::memcmp(bytes + 60, "data", 4) == 0;
-    if (!known || channels < 1 || channels > 2 || rate == 0 ||
-        (bits != 16 && bits != 24 && bits != 32)) {
+    WavLayout wav;
+    const bool known = parseWav(bytes, size_t(st.st_size), wav);
+    if (!known || wav.channels < 1 || wav.channels > 2 || wav.rate == 0 ||
+        (wav.bits != 16 && wav.bits != 24 && wav.bits != 32)) {
         munmap(map, size_t(st.st_size));
         return fail(-31, "Not a playable Reco WAV file: " + path);
     }
 
     map_ = map;
     mapSize_ = size_t(st.st_size);
-    data_ = bytes + kWavHeaderSize;
-    channels_ = channels;
-    sampleRate_ = int(rate);
-    bitDepth_ = bits;
-    frames_ = int64_t((mapSize_ - kWavHeaderSize) / (size_t(bits / 8) * channels));
+    data_ = bytes + wav.dataOffset;
+    channels_ = wav.channels;
+    sampleRate_ = int(wav.rate);
+    bitDepth_ = wav.bits;
+    frames_ = int64_t((mapSize_ - wav.dataOffset) / (size_t(wav.bits / 8) * wav.channels));
     sincTables();
     // Start reading the file in now, so the audio thread rarely waits for it.
     madvise(map_, mapSize_, MADV_WILLNEED);

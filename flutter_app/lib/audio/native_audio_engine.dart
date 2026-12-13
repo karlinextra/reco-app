@@ -91,6 +91,17 @@ class NativeAudioEngine implements AudioEngine {
     _droppedFrames = _lib.lookupFunction<Int64 Function(), int Function()>(
       'reco_get_dropped_frames',
     );
+    _writtenFrames = _lib.lookupFunction<Int64 Function(), int Function()>(
+      'reco_get_written_frames',
+    );
+    _writeError = _lib.lookupFunction<Int32 Function(), int Function()>(
+      'reco_get_write_error',
+    );
+    _freeBytes = _lib
+        .lookupFunction<
+          Int64 Function(Pointer<Utf8>),
+          int Function(Pointer<Utf8>)
+        >('reco_get_free_bytes');
     _lastError = _lib
         .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
           'reco_last_error',
@@ -120,6 +131,9 @@ class NativeAudioEngine implements AudioEngine {
   late final void Function() _stop;
   late final int Function() _recordedFrames;
   late final int Function() _droppedFrames;
+  late final int Function() _writtenFrames;
+  late final int Function() _writeError;
+  late final int Function(Pointer<Utf8>) _freeBytes;
   late final Pointer<Utf8> Function() _lastError;
 
   // Reused for every level read; live as long as the app.
@@ -217,6 +231,28 @@ class NativeAudioEngine implements AudioEngine {
 
   @override
   int get droppedFrames => _droppedFrames();
+
+  @override
+  int get writtenFrames => _writtenFrames();
+
+  @override
+  WriteError get writeError {
+    final code = _writeError();
+    return code >= 0 && code < WriteError.values.length
+        ? WriteError.values[code]
+        : WriteError.failed;
+  }
+
+  @override
+  int? freeBytes(String path) {
+    final p = path.toNativeUtf8();
+    try {
+      final bytes = _freeBytes(p);
+      return bytes < 0 ? null : bytes;
+    } finally {
+      calloc.free(p);
+    }
+  }
 
   @override
   String get lastError => _lastError().toDartString();

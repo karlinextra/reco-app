@@ -30,12 +30,15 @@ class FakeSamplePlayer implements SamplePlayer {
       return false;
     }
     final raf = file.openSync();
-    final header = raf.readSync(WavInfo.headerSize);
+    final head = raf.readSync(512);
     raf.closeSync();
-    final blockAlign = header[32] | header[33] << 8;
-    _sampleRate =
-        header[24] | header[25] << 8 | header[26] << 16 | header[27] << 24;
-    _length = (file.lengthSync() - WavInfo.headerSize) ~/ blockAlign;
+    final info = WavInfo.parse(head, file.lengthSync());
+    if (info == null) {
+      lastError = 'Not a WAV file: $path';
+      return false;
+    }
+    _sampleRate = info.sampleRate;
+    _length = info.frames;
     _path = path;
     playing = false;
     position = 0;

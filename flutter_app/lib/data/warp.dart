@@ -156,7 +156,7 @@ class _Reader {
     final want = end - from - have;
     if (want > 0) {
       await file.setPosition(
-        WavInfo.headerSize + (start + from + have) * blockAlign,
+        info.dataOffset + (start + from + have) * blockAlign,
       );
       final bytes = await file.read(want * blockAlign);
       final got = bytes.length ~/ blockAlign;

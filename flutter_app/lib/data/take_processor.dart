@@ -236,7 +236,7 @@ Future<void> _forEachChunk(
   final blockAlign = info.channels * info.bitDepth ~/ 8;
   final raf = await File(path).open();
   try {
-    await raf.setPosition(WavInfo.headerSize + start * blockAlign);
+    await raf.setPosition(info.dataOffset + start * blockAlign);
     var done = 0;
     while (done < frames) {
       final want = math.min(_chunkFrames, frames - done);
@@ -306,36 +306,54 @@ Uint8List _encode(Float64List samples, int bitDepth) {
   return bytes;
 }
 
-/// 68-byte WAVE_FORMAT_EXTENSIBLE header, identical in layout to the one the
-/// native core writes (see WavWriter::writeHeader).
+/// Largest value of a 32-bit RIFF size field; past it the file is RF64.
+const _riffLimit = 0xFFFFFFFF;
+
+/// 104-byte header, identical in layout to the one the native core writes
+/// (see WavWriter::buildHeader): RIFF, JUNK (ds64 once the sizes pass 4 GB,
+/// with RF64 in place of RIFF), a WAVE_FORMAT_EXTENSIBLE fmt chunk, data.
 Uint8List wavHeader(int channels, int sampleRate, int bitDepth, int frames) {
   final blockAlign = channels * bitDepth ~/ 8;
   final dataBytes = frames * blockAlign;
+  final riffBytes = dataBytes + WavInfo.headerSize - 8;
+  final rf64 = riffBytes > _riffLimit;
   final bytes = Uint8List(WavInfo.headerSize);
   final data = ByteData.sublistView(bytes);
   void tag(int offset, String s) =>
       bytes.setRange(offset, offset + 4, s.codeUnits);
+  void put64(int offset, int v) {
+    data.setUint32(offset, v & 0xFFFFFFFF, Endian.little);
+    data.setUint32(offset + 4, v >> 32, Endian.little);
+  }
 
-  tag(0, 'RIFF');
-  data.setUint32(4, dataBytes + WavInfo.headerSize - 8, Endian.little);
+  tag(0, rf64 ? 'RF64' : 'RIFF');
+  data.setUint32(4, rf64 ? _riffLimit : riffBytes, Endian.little);
   tag(8, 'WAVE');
-  tag(12, 'fmt ');
-  data.setUint32(16, 40, Endian.little);
-  data.setUint16(20, 0xFFFE, Endian.little);
-  data.setUint16(22, channels, Endian.little);
-  data.setUint32(24, sampleRate, Endian.little);
-  data.setUint32(28, sampleRate * blockAlign, Endian.little);
-  data.setUint16(32, blockAlign, Endian.little);
-  data.setUint16(34, bitDepth, Endian.little);
-  data.setUint16(36, 22, Endian.little);
-  data.setUint16(38, bitDepth, Endian.little);
+  tag(12, rf64 ? 'ds64' : 'JUNK');
+  data.setUint32(16, 28, Endian.little);
+  if (rf64) {
+    put64(20, riffBytes);
+    put64(28, dataBytes);
+    put64(36, frames);
+  }
+  const fmt = 48;
+  tag(fmt, 'fmt ');
+  data.setUint32(fmt + 4, 40, Endian.little);
+  data.setUint16(fmt + 8, 0xFFFE, Endian.little);
+  data.setUint16(fmt + 10, channels, Endian.little);
+  data.setUint32(fmt + 12, sampleRate, Endian.little);
+  data.setUint32(fmt + 16, sampleRate * blockAlign, Endian.little);
+  data.setUint16(fmt + 20, blockAlign, Endian.little);
+  data.setUint16(fmt + 22, bitDepth, Endian.little);
+  data.setUint16(fmt + 24, 22, Endian.little);
+  data.setUint16(fmt + 26, bitDepth, Endian.little);
   data.setUint32(
-    40,
+    fmt + 28,
     channels == 1 ? 0x4 : (channels == 2 ? 0x3 : 0),
     Endian.little,
   );
-  data.setUint16(44, bitDepth == 32 ? 3 : 1, Endian.little);
-  bytes.setRange(46, 60, const [
+  data.setUint16(fmt + 32, bitDepth == 32 ? 3 : 1, Endian.little);
+  bytes.setRange(fmt + 34, fmt + 48, const [
     0x00,
     0x00,
     0x00,
@@ -351,7 +369,7 @@ Uint8List wavHeader(int channels, int sampleRate, int bitDepth, int frames) {
     0x9B,
     0x71, //
   ]);
-  tag(60, 'data');
-  data.setUint32(64, dataBytes, Endian.little);
+  tag(96, 'data');
+  data.setUint32(100, rf64 ? _riffLimit : dataBytes, Endian.little);
   return bytes;
 }

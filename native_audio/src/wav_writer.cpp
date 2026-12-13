@@ -4,10 +4,14 @@
 #include <cmath>
 #include <cstring>
 
+#include <unistd.h>
+
 namespace {
 
-// Data chunk must stay below 4 GB; leave room for the header.
-const uint64_t kMaxDataBytes = 0xFFFFFFFFull - 128;
+// Largest size a 32-bit RIFF field can hold; past it the file becomes RF64.
+const uint64_t kRiffLimit = 0xFFFFFFFFull;
+// Payload of the ds64 chunk (riff size, data size, sample count, table length).
+const uint32_t kDs64Size = 28;
 
 void put16(uint8_t *&p, uint16_t v) {
     *p++ = uint8_t(v);
@@ -17,6 +21,11 @@ void put16(uint8_t *&p, uint16_t v) {
 void put32(uint8_t *&p, uint32_t v) {
     put16(p, uint16_t(v));
     put16(p, uint16_t(v >> 16));
+}
+
+void put64(uint8_t *&p, uint64_t v) {
+    put32(p, uint32_t(v));
+    put32(p, uint32_t(v >> 32));
 }
 
 void putTag(uint8_t *&p, const char *tag) {
@@ -35,22 +44,36 @@ bool WavWriter::open(const std::string &path, int sampleRate, int channels, int 
     channels_ = channels;
     bitDepth_ = bitDepth;
     dataBytes_ = 0;
-    writeHeader();
+    uint8_t header[kHeaderSize];
+    buildHeader(header);
+    if (std::fwrite(header, 1, sizeof(header), file_) != sizeof(header)) {
+        std::fclose(file_);
+        file_ = nullptr;
+        return false;
+    }
     return true;
 }
 
-// Always writes a WAVE_FORMAT_EXTENSIBLE header (68 bytes): it is the only
-// form that is formally valid for 24-bit and for more than two channels.
-void WavWriter::writeHeader() {
+// RIFF (or RF64) + JUNK (or ds64) + a WAVE_FORMAT_EXTENSIBLE fmt chunk + the
+// data chunk header: 104 bytes. EXTENSIBLE is the only form that is formally
+// valid for 24-bit and for more than two channels.
+void WavWriter::buildHeader(uint8_t *out) const {
     const bool isFloat = bitDepth_ == 32;
     const uint16_t blockAlign = uint16_t(channels_ * bitDepth_ / 8);
-    const uint32_t dataSize = uint32_t(std::min(dataBytes_, kMaxDataBytes));
+    const uint64_t riffSize = dataBytes_ + kHeaderSize - 8;
+    const bool rf64 = riffSize > kRiffLimit;
 
-    uint8_t header[68];
-    uint8_t *p = header;
-    putTag(p, "RIFF");
-    put32(p, dataSize + sizeof(header) - 8);
+    uint8_t *p = out;
+    putTag(p, rf64 ? "RF64" : "RIFF");
+    put32(p, rf64 ? uint32_t(kRiffLimit) : uint32_t(riffSize));
     putTag(p, "WAVE");
+    // Readers skip JUNK; once the sizes outgrow 32 bits it becomes ds64.
+    putTag(p, rf64 ? "ds64" : "JUNK");
+    put32(p, kDs64Size);
+    put64(p, rf64 ? riffSize : 0);
+    put64(p, rf64 ? dataBytes_ : 0);
+    put64(p, rf64 && blockAlign ? dataBytes_ / blockAlign : 0);
+    put32(p, 0);  // no table entries
     putTag(p, "fmt ");
     put32(p, 40);
     put16(p, 0xFFFE);  // WAVE_FORMAT_EXTENSIBLE
@@ -70,18 +93,13 @@ void WavWriter::writeHeader() {
     std::memcpy(p, guidTail, sizeof(guidTail));
     p += sizeof(guidTail);
     putTag(p, "data");
-    put32(p, dataSize);
-
-    std::fseek(file_, 0, SEEK_SET);
-    std::fwrite(header, 1, sizeof(header), file_);
-    std::fseek(file_, 0, SEEK_END);
+    put32(p, rf64 ? uint32_t(kRiffLimit) : uint32_t(dataBytes_));
 }
 
 bool WavWriter::write(const float *samples, size_t frames) {
     if (!file_) return false;
     const size_t count = frames * size_t(channels_);
     const size_t bytes = count * size_t(bitDepth_ / 8);
-    if (dataBytes_ + bytes > kMaxDataBytes) return false;
 
     const void *src = samples;
     if (bitDepth_ != 32) {
@@ -111,15 +129,22 @@ bool WavWriter::write(const float *samples, size_t frames) {
     return true;
 }
 
-void WavWriter::flushHeader() {
-    if (!file_) return;
-    writeHeader();
-    std::fflush(file_);
+bool WavWriter::flushHeader() {
+    if (!file_) return false;
+    // Push the buffered audio out first: a full disk shows up here, not in
+    // fwrite, which only fills the stdio buffer.
+    if (std::fflush(file_) != 0) return false;
+    // pwrite at offset 0 leaves the stream position alone and, unlike fseek
+    // with a long offset, works past 2 GB on 32-bit ABIs too.
+    uint8_t header[kHeaderSize];
+    buildHeader(header);
+    return ::pwrite(fileno(file_), header, sizeof(header), 0) == ssize_t(sizeof(header));
 }
 
-void WavWriter::close() {
-    if (!file_) return;
-    writeHeader();
-    std::fclose(file_);
+bool WavWriter::close() {
+    if (!file_) return true;
+    const bool ok = flushHeader();
+    const bool closed = std::fclose(file_) == 0;
     file_ = nullptr;
+    return ok && closed;
 }

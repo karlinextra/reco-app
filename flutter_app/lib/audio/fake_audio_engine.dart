@@ -29,6 +29,16 @@ class FakeAudioEngine implements AudioEngine {
   int lostSources = 0;
   FileMode? lastFileMode;
 
+  /// Set by a test to simulate a failing disk (see [writeError]).
+  @override
+  WriteError writeError = WriteError.none;
+
+  /// Free space a test wants the storage to report; null = unknown.
+  int? free = 64 * 1024 * 1024 * 1024;
+
+  /// Frames the fake "disk" took; stops growing while [writeError] is set.
+  int _written = 0;
+
   @override
   bool openSource({
     required int slot,
@@ -99,7 +109,10 @@ class FakeAudioEngine implements AudioEngine {
   @override
   LevelFrame readLevels() {
     _phase += 0.15;
-    if (_state == EngineState.recording) _frames += _rate ~/ 30;
+    if (_state == EngineState.recording) {
+      _frames += _rate ~/ 30;
+      if (writeError == WriteError.none) _written = _frames;
+    }
     final peaks = List.generate(
       stripCount,
       (i) => muted[i] || !sources.containsKey(stripSource[i])
@@ -129,6 +142,8 @@ class FakeAudioEngine implements AudioEngine {
     if (_state != EngineState.ready) return false;
     lastFileMode = fileMode;
     _frames = 0;
+    _written = 0;
+    writeError = WriteError.none;
     _state = EngineState.recording;
     return true;
   }
@@ -153,6 +168,12 @@ class FakeAudioEngine implements AudioEngine {
 
   @override
   int get droppedFrames => 0;
+
+  @override
+  int get writtenFrames => _written;
+
+  @override
+  int? freeBytes(String path) => free;
 
   @override
   String get lastError => '';

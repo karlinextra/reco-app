@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 /// One recording: a folder with one or more WAV files and a `take.json`.
@@ -79,36 +80,77 @@ class Take {
 /// Format fields of a WAV file written by the native core (68-byte
 /// WAVE_FORMAT_EXTENSIBLE header, see native_audio/src/wav_writer.cpp).
 class WavInfo {
-  const WavInfo(this.channels, this.sampleRate, this.bitDepth, this.frames);
+  const WavInfo(
+    this.channels,
+    this.sampleRate,
+    this.bitDepth,
+    this.frames, {
+    this.dataOffset = headerSize,
+  });
   final int channels;
   final int sampleRate;
   final int bitDepth;
   final int frames;
 
-  static const headerSize = 68;
+  /// Byte offset of the first sample.
+  final int dataOffset;
+
+  /// Size of the header the app writes (native WavWriter and [wavHeader]):
+  /// RIFF, a JUNK chunk that becomes ds64 past 4 GB (RF64), fmt, data.
+  /// Takes recorded before RF64 support have a 68-byte header; [parse]
+  /// reads both.
+  static const headerSize = 104;
+
+  /// Enough of the file start to reach the data chunk of either layout.
+  static const _probeBytes = 512;
 
   /// Returns null when [file] is not one of our WAV files.
   static Future<WavInfo?> read(File file) async {
     final raf = await file.open();
     try {
-      final bytes = await raf.read(headerSize);
-      if (bytes.length < headerSize) return null;
-      final data = ByteData.sublistView(bytes);
-      if (String.fromCharCodes(bytes, 0, 4) != 'RIFF' ||
-          String.fromCharCodes(bytes, 8, 12) != 'WAVE') {
-        return null;
-      }
-      final channels = data.getUint16(22, Endian.little);
-      final sampleRate = data.getUint32(24, Endian.little);
-      final blockAlign = data.getUint16(32, Endian.little);
-      final bits = data.getUint16(34, Endian.little);
-      if (channels == 0 || blockAlign == 0) return null;
-      // Trust the file length over the header: the header may be up to two
-      // seconds stale if the app was killed mid-take.
-      final dataBytes = await raf.length() - headerSize;
-      return WavInfo(channels, sampleRate, bits, dataBytes ~/ blockAlign);
+      final bytes = await raf.read(_probeBytes);
+      return parse(bytes, await raf.length());
     } finally {
       await raf.close();
     }
+  }
+
+  /// Reads the format from the first bytes of a WAV ([head]) of
+  /// [fileLength] bytes; null when it is not a WAV this app can read.
+  static WavInfo? parse(Uint8List head, int fileLength) {
+    if (head.length < 12) return null;
+    final riff = String.fromCharCodes(head, 0, 4);
+    if ((riff != 'RIFF' && riff != 'RF64') ||
+        String.fromCharCodes(head, 8, 12) != 'WAVE') {
+      return null;
+    }
+    final data = ByteData.sublistView(head);
+    int? channels, sampleRate, blockAlign, bits;
+    var pos = 12;
+    while (pos + 8 <= head.length) {
+      final id = String.fromCharCodes(head, pos, pos + 4);
+      final size = data.getUint32(pos + 4, Endian.little);
+      if (id == 'fmt ' && pos + 24 <= head.length) {
+        channels = data.getUint16(pos + 10, Endian.little);
+        sampleRate = data.getUint32(pos + 12, Endian.little);
+        blockAlign = data.getUint16(pos + 20, Endian.little);
+        bits = data.getUint16(pos + 22, Endian.little);
+      } else if (id == 'data') {
+        if (channels == null || channels == 0 || blockAlign == 0) return null;
+        final offset = pos + 8;
+        // Trust the file length over the header: the header may be up to two
+        // seconds stale if the app was killed mid-take, and reads 0xFFFFFFFF
+        // in an RF64 file.
+        return WavInfo(
+          channels,
+          sampleRate!,
+          bits!,
+          math.max(0, fileLength - offset) ~/ blockAlign!,
+          dataOffset: offset,
+        );
+      }
+      pos += 8 + size + (size & 1);
+    }
+    return null;
   }
 }
