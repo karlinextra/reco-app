@@ -155,6 +155,49 @@ void main() {
     c.dispose();
   });
 
+  test('a take stopped from the notification is still filed', () async {
+    final c = await controller();
+    await c.startRecording();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    // What RecordingService does: it stops the core behind the app's back.
+    engine.stopRecording();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(c.isTakeActive, isFalse);
+    expect(c.takes.takes.single.name, 'REC_0001');
+    expect(c.takeName, 'REC_0002');
+    c.dispose();
+  });
+
+  test('a take that outlived the UI is stopped on the next start', () async {
+    SharedPreferences.setMockInitialValues({});
+    engine = FakeAudioEngine();
+    bridge = _Bridge();
+    // The process survived with a take running; the UI starts afresh.
+    engine.openSource(slot: 0, deviceId: 0, sampleRate: 48000, channelCount: 2);
+    Directory('${root.path}/REC_0001').createSync();
+    engine.startRecording(
+      dir: '${root.path}/REC_0001',
+      baseName: 'REC_0001',
+      bitDepth: 24,
+      fileMode: FileMode.mix,
+    );
+    expect(engine.state, EngineState.recording);
+
+    final c = RecorderController(
+      engine: engine,
+      bridge: bridge,
+      settings: await AppSettings.load(),
+      takes: TakeRepository(root),
+      requestPermission: () async => PermissionOutcome.granted,
+    );
+    await c.init();
+    expect(c.isTakeActive, isFalse);
+    expect(c.status, RecorderStatus.ready);
+    expect(c.notice.value, contains('still running'));
+    c.dispose();
+  });
+
   test('a main input that comes back is used again', () async {
     final c = await controller();
     await c.selectDevice(_usb);

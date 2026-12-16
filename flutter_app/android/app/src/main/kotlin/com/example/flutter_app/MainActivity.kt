@@ -57,7 +57,9 @@ class MainActivity : FlutterActivity() {
                     stopService(Intent(this, RecordingService::class.java))
                     result.success(null)
                 }
-                "inputStatus" -> result.success(inputStatus())
+                "inputStatus" -> result.success(
+                    inputStatus(call.argument<List<Int>>("sessions") ?: emptyList())
+                )
                 "exportToMusic" -> {
                     val files = call.argument<List<String>>("files") ?: emptyList()
                     val names = call.argument<List<String>>("names") ?: emptyList()
@@ -88,9 +90,17 @@ class MainActivity : FlutterActivity() {
      * to a call or to a privileged app and feeds the others silence) and
      * whether a phone or VoIP call is going on. Neither needs a permission.
      */
-    private fun inputStatus(): Map<String, Boolean> {
+    private fun inputStatus(sessions: List<Int>): Map<String, Boolean> {
+        // The list holds every app's recordings (anonymised); a silenced one
+        // of another app is not our problem. Ours are told apart by the audio
+        // session ids of our streams. Without any id (the core could not get
+        // one) the old, coarser rule applies: anything silenced counts.
         val silenced = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
+            audioManager.activeRecordingConfigurations.let { all ->
+                val own = all.filter { it.clientAudioSessionId in sessions }
+                if (sessions.isEmpty()) all.any { it.isClientSilenced }
+                else own.any { it.isClientSilenced }
+            }
         val inCall = when (audioManager.mode) {
             AudioManager.MODE_IN_CALL,
             AudioManager.MODE_IN_COMMUNICATION,
@@ -139,7 +149,9 @@ class MainActivity : FlutterActivity() {
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+            // "audio/x-wav" is the type MediaStore maps to ".wav"; with
+            // "audio/wav" some Android 10 builds append a second extension.
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/x-wav")
             put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
             // Hidden from other apps until the copy is complete.
             put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -173,7 +185,7 @@ class MainActivity : FlutterActivity() {
             target.delete()
             throw e
         }
-        MediaScannerConnection.scanFile(this, arrayOf(target.path), arrayOf("audio/wav"), null)
+        MediaScannerConnection.scanFile(this, arrayOf(target.path), arrayOf("audio/x-wav"), null)
     }
 
     private fun notifyDevicesChanged() {

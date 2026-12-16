@@ -94,6 +94,11 @@ say so when you could not test it.
 
 - Windows: Flutter plugins need symlinks — enable Developer Mode
   (`start ms-settings:developers`) if `flutter pub get` complains.
+- `RecordingService` calls the core through JNI; the function name in
+  `reco_audio.cpp` contains the Kotlin package. Rename them together.
+- Release signing: `flutter_app/android/key.properties` (git-ignored) with
+  `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; without it release
+  builds use the debug key.
 - `ndkVersion` is pinned in `android/app/build.gradle.kts`; Oboe needs
   `-DANDROID_STL=c++_shared` and `buildFeatures.prefab`.
 - The application ID is still `com.example.flutter_app`; it must be changed

@@ -30,6 +30,10 @@ class NativeAudioEngine implements AudioEngine {
         .lookupFunction<Int32 Function(Int32), int Function(int)>(
           'reco_get_source_channels',
         );
+    _getSourceSession = _lib
+        .lookupFunction<Int32 Function(Int32), int Function(int)>(
+          'reco_get_source_session',
+        );
     _getSampleRate = _lib.lookupFunction<Int32 Function(), int Function()>(
       'reco_get_sample_rate',
     );
@@ -119,6 +123,7 @@ class NativeAudioEngine implements AudioEngine {
   late final void Function() _close;
   late final int Function() _getState;
   late final int Function(int) _getSourceChannels;
+  late final int Function(int) _getSourceSession;
   late final int Function() _getSampleRate;
   late final int Function() _lostSources;
   late final void Function(int) _setStripCount;
@@ -171,6 +176,9 @@ class NativeAudioEngine implements AudioEngine {
 
   @override
   int sourceChannels(int slot) => _getSourceChannels(slot);
+
+  @override
+  int sourceSession(int slot) => _getSourceSession(slot);
 
   @override
   int get sampleRate => _getSampleRate();

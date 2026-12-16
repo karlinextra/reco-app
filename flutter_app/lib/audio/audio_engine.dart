@@ -79,6 +79,9 @@ abstract class AudioEngine {
   /// Channels negotiated with the device in [slot] (0 when not open).
   int sourceChannels(int slot);
 
+  /// Android audio session id of the stream in [slot]; -1 when it has none.
+  int sourceSession(int slot);
+
   /// Rate of the session (0 when closed).
   int get sampleRate;
 

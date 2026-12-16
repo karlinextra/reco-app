@@ -75,6 +75,10 @@ silence and re-primes; an overrun skips ahead. The constants are at the top of
 `engine.cpp`. This path was exercised on the emulator (two inputs of the same
 virtual card); drift between two real devices can only be judged on hardware.
 
+The fill target of a follower is at least 0.12 s, and at least 1.5 times the
+largest bursts the two devices were seen to deliver, so inputs that hand over
+audio in long bursts are not drained dry by one master callback.
+
 ### Threads
 
 | Thread | Runs | May block? |
@@ -142,6 +146,20 @@ through `MainActivity.exportToMusic` into `Music/Reco/` (separate tracks in
 a folder named after the take) with MediaStore on Android 10+, and as plain
 files with `WRITE_EXTERNAL_STORAGE` (asked for when needed) on Android 8–9.
 The copy runs on a background thread and leaves the original in place.
+
+### A take without its UI
+
+The core is a singleton of the process, and the recording notification
+(`RecordingService`, a foreground service) keeps the process alive when the
+task is swiped away: the take goes on. Two things end it cleanly:
+
+- **Stop in the notification.** The service calls the core directly through
+  JNI (`nativeStopRecording`), because the Flutter UI may be gone. If the UI
+  is alive, `RecorderController` sees on its next poll that a take it started
+  is no longer running and files it as usual.
+- **The next start.** `RecorderController.init` finds the core still
+  recording, stops it, and the library refresh files the take from its WAV
+  files (as a recovered take).
 
 ## FFI contract
 

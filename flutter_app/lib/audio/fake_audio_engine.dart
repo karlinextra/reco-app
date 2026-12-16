@@ -97,6 +97,9 @@ class FakeAudioEngine implements AudioEngine {
   int sourceChannels(int slot) => sources[slot] ?? 0;
 
   @override
+  int sourceSession(int slot) => sources.containsKey(slot) ? 100 + slot : -1;
+
+  @override
   int get sampleRate => _state == EngineState.closed ? 0 : _rate;
 
   @override

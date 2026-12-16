@@ -24,7 +24,8 @@ class _Bridge extends PlatformBridge {
   ];
 
   @override
-  Future<InputStatus?> inputStatus() async => status;
+  Future<InputStatus?> inputStatus({List<int> sessions = const []}) async =>
+      status;
 
   @override
   Future<void> exportToMusic({

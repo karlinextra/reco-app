@@ -43,6 +43,8 @@ public:
 
     int state() const { return state_.load(); }
     int sourceChannels(int slot) const;
+    // Audio session id of the source's stream, or -1 when it has none.
+    int sourceSession(int slot);
     int sampleRate() const { return sampleRate_; }
     // Bit n is set when source n lost its device since it was opened.
     int lostSources() const;
@@ -96,6 +98,8 @@ private:
         double phase = 1.0;       // read position in `work`, in frames
         double fillAverage = 0.0;
         bool primed = false;
+        // Largest burst this source's callback delivered, in frames.
+        std::atomic<int> burst{0};
 
         oboe::DataCallbackResult onAudioReady(oboe::AudioStream *stream, void *audioData,
                                               int32_t numFrames) override;
@@ -144,6 +148,9 @@ private:
     std::atomic<bool> recTracks_{false};
     std::vector<float> mixScratch_;    // master callback, one chunk of stereo
     std::vector<float> trackScratch_;  // master callback, one chunk of strips
+    // Largest burst the master callback was given, in frames. Touched by
+    // the master callback only.
+    int masterBurst_ = 0;
     std::atomic<int64_t> recordedFrames_{0};
     std::atomic<int64_t> droppedFrames_{0};
     std::atomic<int64_t> writtenFrames_{0};

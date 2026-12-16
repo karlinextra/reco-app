@@ -92,15 +92,16 @@ below the scrolling part of the record screen; old editor previews deleted.
 
 Still open, from the same audit:
 
-- [ ] A take that outlives the UI (task swiped away): adopt it or stop it cleanly on the next start; Stop action in the notification
+- [x] A take that outlives the UI (task swiped away) is stopped and filed on the next start; Stop action in the notification
 - [ ] Stale Oboe error callback can mark a freshly reopened stream as lost (needs a per-source generation counter); no backoff when a reopened master dies again at once
-- [ ] Follower fill target is a fixed 120 ms: derive it from the master's burst size (devices with long bursts would chop the follower)
+- [x] Follower fill target grows with the burst sizes of both devices (phone only: check with a long-burst USB or Bluetooth input)
 - [ ] `closeSource` / `startRecording` continue after a timed-out wait for the master callback while the master is alive but slow
-- [ ] "Mic taken by another app" looks at every recording configuration, not only our own session
-- [ ] Music copy on Android 10: check the file name does not become `name.wav.wav` (MIME `audio/x-wav`)
+- [x] "Mic taken by another app" looks at our own audio sessions only (phone only: check with a call and with a second recorder app)
+- [x] Music copy uses MIME `audio/x-wav` (phone only: check the file name on Android 10)
 - [ ] `fdatasync` with the periodic header flush (survive power loss, not only a process kill); pad odd-sized data chunks
 - [ ] Large font scale on the record screen; dispose dialog text controllers
-- [ ] Release: final application ID, release signing, `allowBackup` / backup rules
+- [x] Release signing reads `android/key.properties`; backups are off (`allowBackup`, data extraction rules)
+- [ ] Release: final application ID (also the Kotlin package and the JNI name in `reco_audio.cpp`), a keystore
 - [ ] CI: failing runs on GitHub still not diagnosed (manual dispatch only)
 
 Product ideas: mark interruptions and dropouts on the waveform; progress and

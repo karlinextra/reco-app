@@ -27,9 +27,13 @@ const auto kHeaderFlushInterval = std::chrono::seconds(2);
 // audio waits in a ring buffer; the master callback reads it a hair faster or
 // slower than 1:1 so the amount waiting stays near a target.
 //
-// How much audio is kept waiting. Must exceed the burst size of an input
-// stream, which with PerformanceMode::None can be several tens of ms.
+// The least audio kept waiting. Enough for the bursts of ordinary input
+// streams, which with PerformanceMode::None can be several tens of ms.
 const double kFollowTargetSeconds = 0.12;
+// Devices with longer bursts (some USB and Bluetooth inputs) need more: the
+// master drains one of its own bursts per callback and the follower refills
+// in bursts of its own. The target is at least this many times their sum.
+const double kFollowBurstMargin = 1.5;
 // The waiting amount is averaged over this long before it steers the speed,
 // so bursts do not wobble the pitch.
 const double kFollowAverageSeconds = 2.0;
@@ -39,8 +43,9 @@ const double kFollowStrength = 0.02;
 const double kFollowMaxCorrection = 0.003;
 // More than this many targets waiting means the reader fell behind: skip.
 const double kFollowOverrunTargets = 4.0;
-// Capacity of a follower's ring buffer.
-const double kFollowRingSeconds = 1.0;
+// Capacity of a follower's ring buffer. It also caps the target: the overrun
+// threshold has to fit inside.
+const double kFollowRingSeconds = 2.0;
 // Frames of history the 4-point interpolator needs around the read position.
 const int kInterpBefore = 1;
 const int kInterpAfter = 2;
@@ -89,6 +94,14 @@ int Engine::fail(int code, const std::string &message) {
     return code;
 }
 
+int Engine::sourceSession(int slot) {
+    if (slot < 0 || slot >= RECO_MAX_SOURCES) return -1;
+    // The stream pointer belongs to the control thread.
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    const Source &source = sources_[slot];
+    return source.stream ? int(source.stream->getSessionId()) : -1;
+}
+
 int Engine::sourceChannels(int slot) const {
     if (slot < 0 || slot >= RECO_MAX_SOURCES) return 0;
     const Source &source = sources_[slot];
@@ -119,6 +132,10 @@ int Engine::openStream(Source &source, int deviceId, int sampleRate, int channel
         ->setSharingMode(oboe::SharingMode::Shared)
         // No AGC / noise suppression: we want the raw signal.
         ->setInputPreset(oboe::InputPreset::Unprocessed)
+        // Lets the app find its own stream among the system's active
+        // recordings (to tell when a call has silenced it). It rules out the
+        // low-latency path, which PerformanceMode::None does not use anyway.
+        ->setSessionId(oboe::SessionId::Allocate)
         ->setDataCallback(&source)
         ->setErrorCallback(&source);
 
@@ -167,6 +184,7 @@ int Engine::openSource(int slot, int deviceId, int sampleRate, int channelCount)
 
         master.lost.store(false);
         master.active.store(true);
+        masterBurst_ = 0;
         const oboe::Result started = master.stream->requestStart();
         if (started != oboe::Result::OK) {
             closeSourceLocked(0);
@@ -204,6 +222,7 @@ int Engine::openSource(int slot, int deviceId, int sampleRate, int channelCount)
     source.phase = kInterpBefore;
     source.fillAverage = kFollowTargetSeconds * sampleRate_;
     source.primed = false;
+    source.burst.store(0);
 
     source.lost.store(false);
     const oboe::Result started = source.stream->requestStart();
@@ -360,6 +379,9 @@ oboe::DataCallbackResult Engine::Source::onAudioReady(oboe::AudioStream *, void 
         // When the reader is not keeping up the burst is dropped; the reader
         // notices the gap as an underrun and starts over.
         ring.write(input, size_t(numFrames) * channels);
+        if (numFrames > burst.load(std::memory_order_relaxed)) {
+            burst.store(numFrames, std::memory_order_relaxed);
+        }
     }
     return oboe::DataCallbackResult::Continue;
 }
@@ -377,7 +399,11 @@ void Engine::Source::onErrorAfterClose(oboe::AudioStream *, oboe::Result error) 
 // source, read at a speed that keeps its ring buffer near the target fill.
 void Engine::pull(Source &source, int frames) {
     const int channels = source.channels;
-    const double target = kFollowTargetSeconds * sampleRate_;
+    const double bursts =
+        double(masterBurst_ + source.burst.load(std::memory_order_relaxed));
+    const double target =
+        std::min(std::max(kFollowTargetSeconds * sampleRate_, kFollowBurstMargin * bursts),
+                 kFollowRingSeconds * sampleRate_ / (kFollowOverrunTargets + 1.0));
     const double fill = double(source.ring.availableToRead() / channels);
     float *out = source.out.data();
 
@@ -448,6 +474,7 @@ void Engine::pull(Source &source, int frames) {
 void Engine::mix(const float *input, int32_t numFrames) {
     const int strips = stripCount_.load(std::memory_order_relaxed);
     const int masterChannels = sources_[0].channels;
+    if (numFrames > masterBurst_) masterBurst_ = numFrames;
 
     // Snapshot of the controls for this callback.
     float gains[RECO_MAX_STRIPS];

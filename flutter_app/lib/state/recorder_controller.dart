@@ -192,6 +192,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   int _takeTracks = 0;
   bool _busy = false;
 
+  /// A take was started here and not filed yet. Unlike [isTakeActive] it
+  /// stays true when the core is stopped from outside (the notification).
+  bool _takeOpen = false;
+
   /// The app is hidden: with no take running the microphone stays closed.
   bool _inBackground = false;
   int _freeSpaceAge = _freeSpaceTicks;
@@ -222,7 +226,22 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     bridge.onDevicesChanged = _onDevicesChanged;
     settings.addListener(_onSettingsChanged);
+    // The core lives as long as the process, and the recording notification
+    // keeps the process alive after the UI is swiped away. A take still
+    // running from then has no owner any more: finish its files here, and
+    // the refresh below files it from them.
+    final orphan =
+        engine.state == EngineState.recording ||
+        engine.state == EngineState.paused;
+    if (orphan) {
+      engine.stopRecording();
+      await bridge.stopRecordingService();
+    }
     await takes.refresh();
+    if (orphan) {
+      notice.value =
+          'A take was still running in the background. It was stopped and saved.';
+    }
     await _prepareNextTakeName();
     await start();
   }
@@ -613,6 +632,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
         return;
       }
+      _takeOpen = true;
       _takeStarted = DateTime.now();
       _takePeaks.clear();
       _interruptions.clear();
@@ -637,7 +657,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Stops the take, finalises the files and adds it to the library.
   Future<Take?> stopRecording() async {
-    if (_busy || !isTakeActive) return null;
+    if (_busy || !(isTakeActive || _takeOpen)) return null;
     _busy = true;
     try {
       final rate = engine.sampleRate;
@@ -648,6 +668,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       final baseName = _takeBaseName!;
       // What the files hold: less than was recorded if the disk failed.
       final frames = engine.writtenFrames;
+      _takeOpen = false;
       if (_interruptedAt != null) {
         _interruptions.add((_interruptedAt!, frames));
         _interruptedAt = null;
@@ -717,6 +738,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _poll() {
+    // Stopped from the notification: the core has closed the files, the
+    // take still has to be filed.
+    if (_takeOpen && !isTakeActive && !_busy) unawaited(stopRecording());
     final lost = engine.lostSources;
     if (lost & 1 != 0) {
       _recoverFromLostStream();
@@ -878,7 +902,12 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (_inputCheckBusy) return;
     _inputCheckBusy = true;
     try {
-      final status = await bridge.inputStatus();
+      final status = await bridge.inputStatus(
+        sessions: [
+          for (var slot = 0; slot < AudioEngine.maxSources; slot++)
+            if (engine.sourceSession(slot) >= 0) engine.sourceSession(slot),
+        ],
+      );
       final taken = status == null
           ? InputTaken.none
           : status.inCall

@@ -114,10 +114,14 @@ class PlatformBridge {
 
   Future<void> stopRecordingService() => _invokeQuietly('stopRecordingService');
 
-  /// Null when not running on Android.
-  Future<InputStatus?> inputStatus() async {
+  /// Null when not running on Android. [sessions] are the audio session ids
+  /// of this app's own input streams: the system lists every app's
+  /// recordings, and only ours being silenced matters.
+  Future<InputStatus?> inputStatus({List<int> sessions = const []}) async {
     try {
-      final m = await _channel.invokeMapMethod<String, bool>('inputStatus');
+      final m = await _channel.invokeMapMethod<String, bool>('inputStatus', {
+        'sessions': sessions,
+      });
       if (m == null) return null;
       return InputStatus(
         silenced: m['silenced'] ?? false,

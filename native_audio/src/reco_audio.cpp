@@ -1,6 +1,7 @@
 // C API wrappers around Engine. See include/reco_audio.h for the contract.
 #include "reco_audio.h"
 
+#include <jni.h>
 #include <sys/statvfs.h>
 
 #include "engine.h"
@@ -22,6 +23,7 @@ void reco_close(void) { Engine::instance().close(); }
 
 int32_t reco_get_state(void) { return Engine::instance().state(); }
 int32_t reco_get_source_channels(int32_t slot) { return Engine::instance().sourceChannels(slot); }
+int32_t reco_get_source_session(int32_t slot) { return Engine::instance().sourceSession(slot); }
 int32_t reco_get_sample_rate(void) { return Engine::instance().sampleRate(); }
 int32_t reco_lost_sources(void) { return Engine::instance().lostSources(); }
 
@@ -60,6 +62,14 @@ int64_t reco_get_free_bytes(const char *path) {
     if (!path || statvfs(path, &st) != 0) return -1;
     // f_bavail: blocks an unprivileged app may still use.
     return int64_t(st.f_bavail) * int64_t(st.f_frsize);
+}
+
+// Called by RecordingService when "Stop" is pressed in the notification: the
+// Flutter UI may be gone by then (task swiped away), so this cannot go
+// through Dart. The name is bound to the Kotlin package of the service.
+JNIEXPORT void JNICALL
+Java_com_example_flutter_1app_RecordingService_nativeStopRecording(JNIEnv *, jobject) {
+    Engine::instance().stopRecording();
 }
 
 const char *reco_last_error(void) { return Engine::instance().lastError(); }

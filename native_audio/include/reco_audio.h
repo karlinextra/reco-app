@@ -67,6 +67,9 @@ RECO_EXPORT int32_t reco_get_state(void);
 // Channels negotiated with the device in `slot`; 0 when it is not open.
 RECO_EXPORT int32_t reco_get_source_channels(int32_t slot);
 // Rate of the session; 0 when closed.
+// Android audio session id of the source's stream, or -1 when the source is
+// closed or the system gave it none (before Android 9).
+RECO_EXPORT int32_t reco_get_source_session(int32_t slot);
 RECO_EXPORT int32_t reco_get_sample_rate(void);
 // Bit n is set if source n lost its device (unplugged) since it was opened.
 RECO_EXPORT int32_t reco_lost_sources(void);
