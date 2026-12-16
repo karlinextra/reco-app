@@ -34,6 +34,10 @@ public:
 
     bool isOpen() const { return file_ != nullptr; }
 
+    // Frames the file holds. After a failed close() this is what reached the
+    // disk, which can be less than what write() accepted.
+    int64_t frames() const;
+
 private:
     // Builds the header for the current sizes into `out` (kHeaderSize bytes).
     void buildHeader(uint8_t *out) const;

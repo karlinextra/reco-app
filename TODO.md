@@ -77,3 +77,33 @@ Needs a phone:
 - [ ] Fader and pan feel under a finger; fine mode (slide sideways while dragging)
 - [ ] Multichannel USB interface: more than two strips from one device
 - [ ] Digitakt: check it works in class-compliant "USB Audio/MIDI" mode (not Overbridge); add a hint if a USB device stays silent
+
+## Audit, 2026-12-16
+
+Fixed: stale WAV header and frame count after a disk error; UI stall when the
+main input is lost; a WAV chunk walk that could spin on 32-bit; whole-frame
+disk buffer; a second input at another sample rate is refused; capture frame
+count; strips of an unplugged device detached in the core; a running take is
+no longer "recovered" by a library refresh; atomic take.json and recovery from
+a damaged one; no microphone reopen in the background or under a take; a
+re-plugged main input is used again; return from the system settings after
+granting the microphone; link flags when a strip is removed; transport pinned
+below the scrolling part of the record screen; old editor previews deleted.
+
+Still open, from the same audit:
+
+- [ ] A take that outlives the UI (task swiped away): adopt it or stop it cleanly on the next start; Stop action in the notification
+- [ ] Stale Oboe error callback can mark a freshly reopened stream as lost (needs a per-source generation counter); no backoff when a reopened master dies again at once
+- [ ] Follower fill target is a fixed 120 ms: derive it from the master's burst size (devices with long bursts would chop the follower)
+- [ ] `closeSource` / `startRecording` continue after a timed-out wait for the master callback while the master is alive but slow
+- [ ] "Mic taken by another app" looks at every recording configuration, not only our own session
+- [ ] Music copy on Android 10: check the file name does not become `name.wav.wav` (MIME `audio/x-wav`)
+- [ ] `fdatasync` with the periodic header flush (survive power loss, not only a process kill); pad odd-sized data chunks
+- [ ] Large font scale on the record screen; dispose dialog text controllers
+- [ ] Release: final application ID, release signing, `allowBackup` / backup rules
+- [ ] CI: failing runs on GitHub still not diagnosed (manual dispatch only)
+
+Product ideas: mark interruptions and dropouts on the waveform; progress and
+cancel for renders, saves and Music copies; stop library playback when a take
+starts; remember the mixer layout per device; total size of takes in Settings;
+auto-split of very long takes.

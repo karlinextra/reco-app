@@ -49,6 +49,9 @@ bool parseWav(const uint8_t *bytes, size_t size, WavLayout &out) {
             out.dataOffset = pos + 8;
             return haveFormat && out.dataOffset < size;
         }
+        // A chunk that claims to run past the file ends the walk (and, on
+        // 32-bit, would otherwise wrap the position).
+        if (chunkSize > size - pos - 8) return false;
         pos += 8 + size_t(chunkSize) + (chunkSize & 1);
     }
     return false;
@@ -455,10 +458,14 @@ int64_t Player::stopCaptureLocked() {
     capturing_.store(false);
     writerRunning_.store(false);
     if (writerThread_.joinable()) writerThread_.join();
-    writer_->close();
+    // What the file holds is the truth: a burst pushed after the last drain,
+    // or audio a full disk refused, is not in it.
+    const bool closed = writer_->close();
+    const int64_t frames = writer_->frames();
     writer_.reset();
-    LOGI("Capture stopped: %lld frames", (long long)capturedFrames_.load());
-    return capturedFrames_.load();
+    if (!closed) LOGE("Capture file was not written completely");
+    LOGI("Capture stopped: %lld frames", (long long)frames);
+    return frames;
 }
 
 void Player::writerLoop() {

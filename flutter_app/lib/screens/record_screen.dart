@@ -22,53 +22,61 @@ class RecordScreen extends StatelessWidget {
     return SafeArea(
       child: ListenableBuilder(
         listenable: controller,
-        builder: (context, _) => _FitOrScroll(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              RecoSpace.l,
-              RecoSpace.s,
-              RecoSpace.l,
-              RecoSpace.s,
-            ),
-            child: Column(
-              children: [
-                _Header(controller),
-                const SizedBox(height: RecoSpace.m),
-                _MasterBlock(controller),
-                const SizedBox(height: RecoSpace.m),
-                Expanded(
-                  child: switch (controller.status) {
-                    RecorderStatus.ready => MixerStrips(controller),
-                    RecorderStatus.starting => const Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                    RecorderStatus.needsPermission => _Notice(
-                      icon: Icons.mic_off,
-                      text: 'Reco needs microphone access to record.',
-                      action: 'Allow microphone',
-                      onAction: controller.start,
-                    ),
-                    RecorderStatus.permissionBlocked => const _Notice(
-                      icon: Icons.mic_off,
-                      text:
-                          'Microphone access is blocked. Enable it in the app settings.',
-                      action: 'Open settings',
-                      onAction: openAppSettings,
-                    ),
-                    RecorderStatus.error => _Notice(
-                      icon: Icons.error_outline,
-                      text: controller.errorMessage.isEmpty
-                          ? 'Cannot open the audio input.'
-                          : controller.errorMessage,
-                      action: 'Retry',
-                      onAction: controller.start,
-                    ),
-                  },
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(
+            RecoSpace.l,
+            RecoSpace.s,
+            RecoSpace.l,
+            RecoSpace.s,
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: _FitOrScroll(
+                  child: Column(
+                    children: [
+                      _Header(controller),
+                      const SizedBox(height: RecoSpace.m),
+                      _MasterBlock(controller),
+                      const SizedBox(height: RecoSpace.m),
+                      Expanded(
+                        child: switch (controller.status) {
+                          RecorderStatus.ready => MixerStrips(controller),
+                          RecorderStatus.starting => const Center(
+                            child: CircularProgressIndicator(),
+                          ),
+                          RecorderStatus.needsPermission => _Notice(
+                            icon: Icons.mic_off,
+                            text: 'Reco needs microphone access to record.',
+                            action: 'Allow microphone',
+                            onAction: controller.start,
+                          ),
+                          RecorderStatus.permissionBlocked => const _Notice(
+                            icon: Icons.mic_off,
+                            text:
+                                'Microphone access is blocked. Enable it in the app settings.',
+                            action: 'Open settings',
+                            onAction: openAppSettings,
+                          ),
+                          RecorderStatus.error => _Notice(
+                            icon: Icons.error_outline,
+                            text: controller.errorMessage.isEmpty
+                                ? 'Cannot open the audio input.'
+                                : controller.errorMessage,
+                            action: 'Retry',
+                            onAction: controller.start,
+                          ),
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: RecoSpace.m),
-                _Transport(controller),
-              ],
-            ),
+              ),
+              // Outside the scrolling part: record and stop are always in
+              // reach, however short the screen.
+              const SizedBox(height: RecoSpace.m),
+              _Transport(controller),
+            ],
           ),
         ),
       ),
@@ -613,16 +621,16 @@ class _Notice extends StatelessWidget {
   );
 }
 
-/// Lays the record screen out to fill the viewport, but on very short
-/// screens (small phones, split-screen) keeps a usable minimum height and
-/// lets the whole screen scroll instead of squashing the meters.
+/// Lets the part of the record screen above the transport fill the space it
+/// has, but on short screens (small phones, split-screen) keeps a usable
+/// minimum height and scrolls it instead of squashing the meters.
 class _FitOrScroll extends StatelessWidget {
   const _FitOrScroll({required this.child});
   final Widget child;
 
-  // Enough for the master block, the transport and a mixer whose faders
-  // still have room to travel.
-  static const _minHeight = 780.0;
+  // Enough for the header, the master block and a mixer whose faders still
+  // have room to travel.
+  static const _minHeight = 660.0;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(

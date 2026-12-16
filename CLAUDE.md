@@ -61,7 +61,8 @@ Read `docs/architecture.md` before changing the audio path. The short version:
   desktop with `FakeAudioEngine`.
 - A take is a folder: WAV file(s) + `take.json`. Renaming changes `name` in the
   JSON only. A folder with WAVs but no JSON is a crashed take and is recovered
-  by `TakeRepository`.
+  by `TakeRepository`. A folder being written (`TakeRepository.begin`) is left
+  alone by `refresh`; `take.json` is written to a temp file and renamed.
 
 ## Conventions
 

@@ -328,7 +328,8 @@ Future<void> _enterGain(
       ],
     ),
   );
-  if (text == null) return;
+  // The strip may have been removed while the dialog was open.
+  if (text == null || index >= controller.strips.length) return;
   // Some keyboards give a decimal comma or a typographic minus.
   final db = double.tryParse(
     text.trim().replaceAll(',', '.').replaceAll('−', '-'),

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'app.dart';
@@ -21,6 +23,11 @@ Future<void> main() async {
 
   final settings = await AppSettings.load();
   final takes = await TakeRepository.open();
+  if (Platform.isAndroid) {
+    unawaited(
+      getTemporaryDirectory().then(TakeRepository.clearEditorLeftovers),
+    );
+  }
   // The native core exists for Android only; elsewhere the UI runs on a fake.
   final AudioEngine engine = Platform.isAndroid
       ? NativeAudioEngine()

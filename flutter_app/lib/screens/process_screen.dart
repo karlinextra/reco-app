@@ -168,7 +168,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
   /// Recordings/ they would be "recovered" as crashed takes.
   Future<Directory> _dir() async {
     final dir = _workDir ??= Directory(
-      '${(widget.tempRoot ?? await getTemporaryDirectory()).path}/reco_edit_${DateTime.now().microsecondsSinceEpoch}',
+      '${(widget.tempRoot ?? await getTemporaryDirectory()).path}/${TakeRepository.editorWorkPrefix}${DateTime.now().microsecondsSinceEpoch}',
     );
     await dir.create(recursive: true);
     return dir;
@@ -520,197 +520,205 @@ class _ProcessScreenState extends State<ProcessScreen> {
   Widget build(BuildContext context) {
     final total = _totalSeconds;
     final busy = _saving || _rendering;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                RecoSpace.xs,
-                RecoSpace.s,
-                RecoSpace.l,
-                RecoSpace.s,
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back',
-                    icon: const Icon(Icons.arrow_back, color: RecoColors.white),
-                    onPressed: _saving || _capturing
-                        ? null
-                        : () => Navigator.pop(context),
-                  ),
-                  const Text('Edit', style: RecoText.title),
-                  const SizedBox(width: RecoSpace.m),
-                  Expanded(
-                    child: Text(
-                      _take.name,
-                      textAlign: TextAlign.right,
-                      overflow: TextOverflow.ellipsis,
-                      style: RecoText.label,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Fixed top: the waveform with its handles, and the selection.
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: RecoSpace.l),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    height: _waveformHeight,
-                    color: RecoColors.panel,
-                    child: LayoutBuilder(
-                      builder: (context, box) => GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (e) =>
-                            _dragTo(e.localPosition.dx / box.maxWidth),
-                        onHorizontalDragUpdate: (e) =>
-                            _dragTo(e.localPosition.dx / box.maxWidth),
-                        child: Semantics(
-                          label:
-                              'Selection from ${_clock(_start * total)} to ${_clock(_end * total)}. Drag to set the start and end.',
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              WaveformView(
-                                peaks: _take.peaks,
-                                color: RecoColors.grey,
-                              ),
-                              CustomPaint(
-                                painter: _SelectionPainter(
-                                  start: _start,
-                                  end: _end,
-                                  fadeIn: total > 0
-                                      ? _fadeInSeconds / total
-                                      : 0,
-                                  fadeOut: total > 0
-                                      ? _fadeOutSeconds / total
-                                      : 0,
-                                  position: _position,
-                                  // Frames in the loaded selection; 0 hides
-                                  // the playhead.
-                                  length: _loaded ? _player.length : 0,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: RecoSpace.m),
-                  Row(
-                    children: [
-                      _Readout('Start', _clock(_start * total)),
-                      _Readout('End', _clock(_end * total)),
-                      _Readout('Length', _clock(_selectionSeconds)),
-                    ],
-                  ),
-                  const SizedBox(height: RecoSpace.m),
-                  Row(
-                    children: [
-                      for (final tab in _Tab.values) ...[
-                        if (tab != _Tab.values.first)
-                          const SizedBox(width: RecoSpace.xs),
-                        Expanded(
-                          child: _TabKey(
-                            label: tab.label,
-                            selected: _tab == tab,
-                            color: tab.color,
-                            changed: switch (tab) {
-                              _Tab.tone => _toneChanged,
-                              _Tab.fx => _tape != TapePreset.off,
-                              _ => false,
-                            },
-                            onTap: () => _selectTab(tab),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            // The open tab. It never scrolls: on a screen too short for it,
-            // the whole tab is scaled down to fit instead.
-            Expanded(
-              child: Padding(
+    return PopScope(
+      // The system back gesture obeys the same rule as the Back key: not in
+      // the middle of a recording or a save.
+      canPop: !_saving && !_capturing,
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
                 padding: const EdgeInsets.fromLTRB(
+                  RecoSpace.xs,
+                  RecoSpace.s,
                   RecoSpace.l,
-                  RecoSpace.m,
-                  RecoSpace.l,
-                  0,
+                  RecoSpace.s,
                 ),
-                child: LayoutBuilder(
-                  builder: (context, box) => FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topCenter,
-                    child: SizedBox(
-                      width: box.maxWidth,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: switch (_tab) {
-                          _Tab.tone => _toneTab(),
-                          _Tab.fx => _fxTab(),
-                          _Tab.scratch => _scratchTab(),
-                          _Tab.tape => _tapeTab(),
-                        },
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Back',
+                      icon: const Icon(
+                        Icons.arrow_back,
+                        color: RecoColors.white,
                       ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                RecoSpace.l,
-                RecoSpace.s,
-                RecoSpace.l,
-                RecoSpace.m,
-              ),
-              child: Row(
-                children: [
-                  _RoundKey(
-                    semantics: _playing ? 'Pause' : 'Play',
-                    busy: _rendering,
-                    onTap: busy || _capturing ? null : _togglePlay,
-                    child: Icon(
-                      _playing ? Icons.pause : Icons.play_arrow,
-                      size: 30,
-                    ),
-                  ),
-                  if (_deck != null) ...[
-                    const SizedBox(width: RecoSpace.s),
-                    _RoundKey(
-                      semantics: _capturing
-                          ? 'Stop recording'
-                          : 'Record scratch',
-                      accent: true,
-                      onTap: busy
+                      onPressed: _saving || _capturing
                           ? null
-                          : (_capturing ? _stopCapture : _startCapture),
-                      child: _capturing
-                          ? const Icon(Icons.stop, size: 28)
-                          : const Icon(Icons.fiber_manual_record, size: 26),
+                          : () => Navigator.pop(context),
+                    ),
+                    const Text('Edit', style: RecoText.title),
+                    const SizedBox(width: RecoSpace.m),
+                    Expanded(
+                      child: Text(
+                        _take.name,
+                        textAlign: TextAlign.right,
+                        overflow: TextOverflow.ellipsis,
+                        style: RecoText.label,
+                      ),
                     ),
                   ],
-                  const SizedBox(width: RecoSpace.m),
-                  Expanded(
-                    child: _ActionKey(
-                      label: _saving ? 'Saving…' : 'Save as new take',
-                      busy: _saving,
-                      onTap: busy || _capturing || !_changed ? null : _save,
+                ),
+              ),
+              // Fixed top: the waveform with its handles, and the selection.
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: RecoSpace.l),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: _waveformHeight,
+                      color: RecoColors.panel,
+                      child: LayoutBuilder(
+                        builder: (context, box) => GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: (e) =>
+                              _dragTo(e.localPosition.dx / box.maxWidth),
+                          onHorizontalDragUpdate: (e) =>
+                              _dragTo(e.localPosition.dx / box.maxWidth),
+                          child: Semantics(
+                            label:
+                                'Selection from ${_clock(_start * total)} to ${_clock(_end * total)}. Drag to set the start and end.',
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                WaveformView(
+                                  peaks: _take.peaks,
+                                  color: RecoColors.grey,
+                                ),
+                                CustomPaint(
+                                  painter: _SelectionPainter(
+                                    start: _start,
+                                    end: _end,
+                                    fadeIn: total > 0
+                                        ? _fadeInSeconds / total
+                                        : 0,
+                                    fadeOut: total > 0
+                                        ? _fadeOutSeconds / total
+                                        : 0,
+                                    position: _position,
+                                    // Frames in the loaded selection; 0 hides
+                                    // the playhead.
+                                    length: _loaded ? _player.length : 0,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: RecoSpace.m),
+                    Row(
+                      children: [
+                        _Readout('Start', _clock(_start * total)),
+                        _Readout('End', _clock(_end * total)),
+                        _Readout('Length', _clock(_selectionSeconds)),
+                      ],
+                    ),
+                    const SizedBox(height: RecoSpace.m),
+                    Row(
+                      children: [
+                        for (final tab in _Tab.values) ...[
+                          if (tab != _Tab.values.first)
+                            const SizedBox(width: RecoSpace.xs),
+                          Expanded(
+                            child: _TabKey(
+                              label: tab.label,
+                              selected: _tab == tab,
+                              color: tab.color,
+                              changed: switch (tab) {
+                                _Tab.tone => _toneChanged,
+                                _Tab.fx => _tape != TapePreset.off,
+                                _ => false,
+                              },
+                              onTap: () => _selectTab(tab),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              // The open tab. It never scrolls: on a screen too short for it,
+              // the whole tab is scaled down to fit instead.
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    RecoSpace.l,
+                    RecoSpace.m,
+                    RecoSpace.l,
+                    0,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, box) => FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        width: box.maxWidth,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: switch (_tab) {
+                            _Tab.tone => _toneTab(),
+                            _Tab.fx => _fxTab(),
+                            _Tab.scratch => _scratchTab(),
+                            _Tab.tape => _tapeTab(),
+                          },
+                        ),
+                      ),
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  RecoSpace.l,
+                  RecoSpace.s,
+                  RecoSpace.l,
+                  RecoSpace.m,
+                ),
+                child: Row(
+                  children: [
+                    _RoundKey(
+                      semantics: _playing ? 'Pause' : 'Play',
+                      busy: _rendering,
+                      onTap: busy || _capturing ? null : _togglePlay,
+                      child: Icon(
+                        _playing ? Icons.pause : Icons.play_arrow,
+                        size: 30,
+                      ),
+                    ),
+                    if (_deck != null) ...[
+                      const SizedBox(width: RecoSpace.s),
+                      _RoundKey(
+                        semantics: _capturing
+                            ? 'Stop recording'
+                            : 'Record scratch',
+                        accent: true,
+                        onTap: busy
+                            ? null
+                            : (_capturing ? _stopCapture : _startCapture),
+                        child: _capturing
+                            ? const Icon(Icons.stop, size: 28)
+                            : const Icon(Icons.fiber_manual_record, size: 26),
+                      ),
+                    ],
+                    const SizedBox(width: RecoSpace.m),
+                    Expanded(
+                      child: _ActionKey(
+                        label: _saving ? 'Saving…' : 'Save as new take',
+                        busy: _saving,
+                        onTap: busy || _capturing || !_changed ? null : _save,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -186,6 +186,14 @@ int Engine::openSource(int slot, int deviceId, int sampleRate, int channelCount)
     const int result = openStream(source, deviceId, sampleRate_, channelCount);
     if (result != 0) return result;
 
+    // The follower is resampled only to follow drift; a stream at another
+    // rate would underrun or overrun for ever.
+    if (source.stream->getSampleRate() != sampleRate_) {
+        source.stream->close();
+        source.stream.reset();
+        source.channels = 0;
+        return fail(-5, "This input cannot run at the session's sample rate");
+    }
     source.ring.reset(size_t(kFollowRingSeconds * sampleRate_) * source.channels);
     // Room for one chunk read at the fastest allowed speed, plus history.
     const int workFrames =
@@ -214,7 +222,8 @@ int Engine::openSource(int slot, int deviceId, int sampleRate, int channelCount)
 // touches anything it read before the caller's change. Gives up after a short
 // while when the master is not running.
 void Engine::waitForMasterCallback() {
-    if (!sources_[0].active.load()) return;
+    // A lost master delivers no more callbacks: nothing to wait out.
+    if (!sources_[0].active.load() || sources_[0].lost.load()) return;
     const uint32_t seen = masterCallbacks_.load();
     for (int i = 0; i < 100; ++i) {
         if (masterCallbacks_.load() - seen >= 2) return;
@@ -577,7 +586,9 @@ int Engine::startRecording(const std::string &dir, const std::string &baseName, 
     const int channels = tracks ? strips : 2;
     recChannels_.store(channels);
     recTracks_.store(tracks);
-    diskBuffer_.assign(size_t(sampleRate_) * channels / 4, 0.0f);  // 250 ms
+    // 250 ms, in whole frames: a partial frame would shift every later
+    // sample into the wrong channel.
+    diskBuffer_.assign(size_t(sampleRate_ / 4) * channels, 0.0f);
     monoBuffer_.assign(diskBuffer_.size() / channels, 0.0f);
     ring_.reset(size_t(sampleRate_) * channels * kRingSeconds);
     recordedFrames_.store(0);
@@ -616,8 +627,18 @@ void Engine::stopRecordingLocked() {
     waitForMasterCallback();
     writerRunning_.store(false);
     if (writerThread_.joinable()) writerThread_.join();
+    bool closedAll = true;
+    int64_t onDisk = INT64_MAX;
     for (auto &writer : writers_) {
-        if (!writer->close()) failWrite();
+        if (!writer->close()) {
+            if (closedAll) failWrite();
+            closedAll = false;
+        }
+        onDisk = std::min(onDisk, writer->frames());
+    }
+    // After a disk error the files hold less than the writer was handed.
+    if (writeError_.load() != RECO_WRITE_OK && !writers_.empty()) {
+        writtenFrames_.store(std::min(writtenFrames_.load(), onDisk));
     }
     writers_.clear();
     LOGI("Recording stopped: %lld frames, %lld dropped", (long long)recordedFrames_.load(),

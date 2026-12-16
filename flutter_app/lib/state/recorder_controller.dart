@@ -191,6 +191,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   FileMode _takeFileMode = FileMode.mix;
   int _takeTracks = 0;
   bool _busy = false;
+
+  /// The app is hidden: with no take running the microphone stays closed.
+  bool _inBackground = false;
   int _freeSpaceAge = _freeSpaceTicks;
 
   /// A storage stop is under way; keeps the poll from starting another.
@@ -259,6 +262,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Opens the main input, then every extra device the strips still use.
   void _openSources() {
+    // Opening the main input ends a running take in the core, and a hidden
+    // app must not hold the microphone: both wait for a better moment.
+    if (isTakeActive || _inBackground) return;
     var ok = engine.openSource(
       slot: 0,
       deviceId: device.id,
@@ -342,6 +348,17 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _sources[slot] = null;
     for (final strip in strips) {
       if (strip.source == slot) strip.source = ChannelStrip.noSource;
+    }
+    // The core must forget the slot too, or the strip would pick up whatever
+    // device is opened in it next.
+    for (var i = 0; i < strips.length; i++) {
+      if (strips[i].source == ChannelStrip.noSource) {
+        engine.setStripInput(
+          i,
+          source: ChannelStrip.noSource,
+          channel: strips[i].channel,
+        );
+      }
     }
   }
 
@@ -476,8 +493,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   void removeStrip(int index) {
     if (!canRemoveStrip) return;
+    final linkedOn = strips[index].linkNext;
     strips.removeAt(index);
-    // The strip before a removed last one has nothing left to link to.
+    // A link does not jump over the gap: the strip before keeps its link
+    // only if the removed one was itself linked onward.
+    if (index > 0 && !linkedOn) strips[index - 1].linkNext = false;
     strips.last.linkNext = false;
     _closeUnusedSources();
     _pushStrips();
@@ -576,6 +596,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       final baseName = await takes.nextBaseName();
       if (!_takeNameEdited) takeName = baseName;
       _takeBaseName = baseName;
+      takes.begin(baseName);
       await Directory(takes.dirFor(baseName)).create(recursive: true);
       _takeFileMode = settings.fileMode;
       _takeTracks = strips.length;
@@ -588,6 +609,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (!ok) {
         await takes.discardDir(baseName);
         errorMessage = engine.lastError;
+        notice.value = 'Cannot start recording: $errorMessage';
         notifyListeners();
         return;
       }
@@ -630,6 +652,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         _interruptions.add((_interruptedAt!, frames));
         _interruptedAt = null;
       }
+      // Nothing can be interrupted past the end of the files (a disk error
+      // cuts them short), and an empty stretch is not worth keeping.
+      final interruptions = [
+        for (final (from, to) in _interruptions)
+          if (math.min(from, frames) < math.min(to, frames))
+            (math.min(from, frames), math.min(to, frames)),
+      ];
       Take? take;
       if (frames == 0) {
         await takes.discardDir(baseName);
@@ -648,10 +677,18 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
               : ['$baseName.wav'],
           peaks: _downsample(_takePeaks, _savedPeakBuckets),
           droppedFrames: engine.droppedFrames,
-          interruptions: List.of(_interruptions),
+          interruptions: interruptions,
         );
-        await takes.add(take);
-        if (settings.copyToMusic) unawaited(_autoCopy(take));
+        try {
+          await takes.add(take);
+          if (settings.copyToMusic) unawaited(_autoCopy(take));
+        } on FileSystemException {
+          // The audio is on disk; without take.json the library recovers
+          // the take from its files the next time it is read.
+          notice.value =
+              'The take was recorded, but its details could not be saved.';
+          take = null;
+        }
       }
       if (engine.writeError != WriteError.none && !_stoppingForStorage) {
         notice.value = _writeErrorText(engine.writeError, take);
@@ -822,6 +859,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       final take = await stopRecording();
+      if (isTakeActive) {
+        // Something else is busy with the take; look again on the next poll.
+        _timer = Timer.periodic(_tick, (_) => _poll());
+        return;
+      }
       notice.value = take == null
           ? 'The input was lost: the take was stopped.'
           : 'The input was lost: the take was stopped. Saved ${take.name}.';
@@ -900,7 +942,11 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     // While a take runs the device list is refreshed by the lost-stream path.
     if (!isTakeActive && status == RecorderStatus.ready) {
       refreshDevices().then((_) {
-        if (device.id == 0 || !devices.any((d) => d.id == device.id)) {
+        // The default input follows the routing; a chosen one may be gone,
+        // or back after the engine fell back to another.
+        if (device.id == 0 ||
+            _sources[0]?.id != device.id ||
+            !devices.any((d) => d.id == device.id)) {
           _openSources();
         }
       });
@@ -920,6 +966,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _inBackground = true;
+    if (state == AppLifecycleState.resumed) _inBackground = false;
+    if (status == RecorderStatus.permissionBlocked) {
+      // Back from the system settings, where access may have been granted.
+      // (Asking while blocked shows no dialog, so this cannot loop.)
+      if (state == AppLifecycleState.resumed) start();
+      return;
+    }
     if (status != RecorderStatus.ready && status != RecorderStatus.error) {
       return;
     }
@@ -928,7 +982,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       _timer?.cancel();
       engine.close();
     } else if (state == AppLifecycleState.resumed &&
-        engine.state == EngineState.closed) {
+        !isTakeActive &&
+        (engine.state == EngineState.closed || !(_timer?.isActive ?? false))) {
       _openSources();
     }
   }

@@ -86,7 +86,8 @@ virtual card); drift between two real devices can only be judged on hardware.
 
 Control calls take `controlMutex_`; the audio threads never do. Before a
 follower's buffers are freed, or the writer is stopped, the control thread
-waits for the master callback to pass once (`waitForMasterCallback`). If the
+waits for the master callback to pass once (`waitForMasterCallback`; skipped
+when the master is lost, since it delivers no more callbacks). If the
 disk stalls for longer than the ring buffer holds (4 s), frames are dropped and
 counted (`reco_get_dropped_frames`); the UI shows `DROPOUTS`.
 

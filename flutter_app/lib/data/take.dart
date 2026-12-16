@@ -67,8 +67,13 @@ class Take {
       ],
   };
 
-  Future<void> save() =>
-      File('$dir/take.json').writeAsString(jsonEncode(toJson()));
+  /// Written beside the real file and renamed over it, so a full disk or a
+  /// killed app never leaves a truncated take.json.
+  Future<void> save() async {
+    final temp = File('$dir/take.json.tmp');
+    await temp.writeAsString(jsonEncode(toJson()), flush: true);
+    await temp.rename('$dir/take.json');
+  }
 
   static Take fromJson(String dir, Map<String, dynamic> j) => Take(
     dir: dir,

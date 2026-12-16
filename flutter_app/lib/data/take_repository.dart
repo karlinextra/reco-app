@@ -49,11 +49,19 @@ class TakeRepository extends ChangeNotifier {
   Future<Take?> _loadTake(Directory dir) async {
     final meta = File('${dir.path}/take.json');
     try {
+      // A take being written has no take.json yet; it is not a crashed one.
+      if (_inUse.contains(_baseName(dir.path))) return null;
       if (await meta.exists()) {
-        return Take.fromJson(
-          dir.path,
-          jsonDecode(await meta.readAsString()) as Map<String, dynamic>,
-        );
+        try {
+          return Take.fromJson(
+            dir.path,
+            jsonDecode(await meta.readAsString()) as Map<String, dynamic>,
+          );
+        } on FormatException {
+          // Damaged metadata: fall back to what the audio files say.
+        } on TypeError {
+          // Same, for a file that parses but lacks fields.
+        }
       }
       return await _recoverTake(dir);
     } catch (e) {
@@ -102,9 +110,19 @@ class TakeRepository extends ChangeNotifier {
 
   String dirFor(String baseName) => '${root.path}/$baseName';
 
+  /// Names of the folders being written right now (a running take, a
+  /// render). [refresh]
+  /// leaves them alone instead of "recovering" them.
+  final Set<String> _inUse = {};
+
+  /// Marks the folder of [baseName] as being written; [add] or
+  /// [discardDir] ends it.
+  void begin(String baseName) => _inUse.add(baseName);
+
   Future<void> add(Take take) async {
+    _inUse.remove(_baseName(take.dir));
     await take.save();
-    _takes = [take, ..._takes];
+    _takes = [take, ..._takes.where((t) => t.dir != take.dir)];
     notifyListeners();
   }
 
@@ -126,6 +144,7 @@ class TakeRepository extends ChangeNotifier {
   Future<Take> createProcessed(Take source, ProcessParams params) async {
     final baseName = await nextBaseName();
     final dir = dirFor(baseName);
+    begin(baseName);
     await Directory(dir).create(recursive: true);
     final files = source.files.length == 1
         ? ['$baseName.wav']
@@ -166,6 +185,13 @@ class TakeRepository extends ChangeNotifier {
     Directory into,
   ) async {
     await into.create(recursive: true);
+    // The previous preview is out of date the moment a new one is asked
+    // for; left behind, a long session on a long take would fill the disk.
+    await for (final old in into.list()) {
+      if (old is File && _baseName(old.path).startsWith('preview_')) {
+        await old.delete().catchError((Object _) => old);
+      }
+    }
     // A fresh name per render: players cache by path.
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final out = [
@@ -185,6 +211,7 @@ class TakeRepository extends ChangeNotifier {
   }) async {
     final baseName = await nextBaseName();
     final dir = dirFor(baseName);
+    begin(baseName);
     await Directory(dir).create(recursive: true);
     final file = '$baseName.wav';
     try {
@@ -224,9 +251,28 @@ class TakeRepository extends ChangeNotifier {
 
   /// Removes a take folder that ended up with no audio (e.g. a failed start).
   Future<void> discardDir(String baseName) async {
+    _inUse.remove(baseName);
     final dir = Directory(dirFor(baseName));
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 
   static String _baseName(String path) => path.split(RegExp(r'[/\\]')).last;
+
+  /// Prefix of the editor's working folders inside the cache.
+  static const editorWorkPrefix = 'reco_edit_';
+
+  /// Removes editor working folders a killed app left in [cache]. Call it
+  /// before any editor is open.
+  static Future<void> clearEditorLeftovers(Directory cache) async {
+    try {
+      await for (final entry in cache.list()) {
+        if (entry is Directory &&
+            _baseName(entry.path).startsWith(editorWorkPrefix)) {
+          await entry.delete(recursive: true);
+        }
+      }
+    } on FileSystemException {
+      // Only a clean-up: the system clears the cache anyway.
+    }
+  }
 }

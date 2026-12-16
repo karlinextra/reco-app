@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstring>
 
+#include <cerrno>
+
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -143,8 +146,37 @@ bool WavWriter::flushHeader() {
 
 bool WavWriter::close() {
     if (!file_) return true;
-    const bool ok = flushHeader();
+    bool ok = std::fflush(file_) == 0;
+    if (!ok) {
+        // The disk refused part of the audio. Make the header describe what
+        // the file really holds, so it still opens everywhere.
+        const int savedErrno = errno;
+        struct stat st {};
+        const uint64_t blockAlign = uint64_t(channels_) * uint64_t(bitDepth_ / 8);
+        if (fstat(fileno(file_), &st) == 0 && blockAlign > 0) {
+            const uint64_t onDisk = st.st_size > off_t(kHeaderSize) ? uint64_t(st.st_size) - kHeaderSize : 0;
+            dataBytes_ = std::min(dataBytes_, onDisk / blockAlign * blockAlign);
+        }
+        errno = savedErrno;
+    }
+    uint8_t header[kHeaderSize];
+    buildHeader(header);
+    // The caller reads errno to tell why: keep the first failure's.
+    const int flushErrno = errno;
+    const bool headerOk =
+        ::pwrite(fileno(file_), header, sizeof(header), 0) == ssize_t(sizeof(header));
+    const int headerErrno = errno;
     const bool closed = std::fclose(file_) == 0;
     file_ = nullptr;
-    return ok && closed;
+    if (!ok) {
+        errno = flushErrno;
+    } else if (!headerOk) {
+        errno = headerErrno;
+    }
+    return ok && headerOk && closed;
+}
+
+int64_t WavWriter::frames() const {
+    const uint64_t blockAlign = uint64_t(channels_) * uint64_t(bitDepth_ / 8);
+    return blockAlign ? int64_t(dataBytes_ / blockAlign) : 0;
 }
