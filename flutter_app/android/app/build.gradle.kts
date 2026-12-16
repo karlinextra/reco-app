@@ -17,7 +17,7 @@ val keystoreProperties = Properties().apply {
 val hasReleaseKey = keystoreProperties.containsKey("storeFile")
 
 android {
-    namespace = "com.example.flutter_app"
+    namespace = "best.karlin.reco"
     compileSdk = flutter.compileSdkVersion
     // Pinned to an NDK that is installed locally and in CI (see README).
     ndkVersion = "29.0.13846066"
@@ -37,8 +37,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: pick the final application ID before the first store release.
-        applicationId = "com.example.flutter_app"
+        applicationId = "best.karlin.reco"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

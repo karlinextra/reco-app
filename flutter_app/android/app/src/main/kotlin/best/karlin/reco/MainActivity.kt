@@ -1,4 +1,4 @@
-package com.example.flutter_app
+package best.karlin.reco
 
 import android.Manifest
 import android.content.ContentValues

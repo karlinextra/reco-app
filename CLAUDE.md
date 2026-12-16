@@ -101,8 +101,8 @@ say so when you could not test it.
   builds use the debug key.
 - `ndkVersion` is pinned in `android/app/build.gradle.kts`; Oboe needs
   `-DANDROID_STL=c++_shared` and `buildFeatures.prefab`.
-- The application ID is still `com.example.flutter_app`; it must be changed
-  (namespace, Kotlin package, manifest) before a store release.
+- The application ID, namespace and Kotlin package are `best.karlin.reco`
+  (from the site reco.karlin.best). It cannot change once the app is published.
 - JUCE was removed on purpose (build fragility, 100 MB binary, AGPL/commercial
   licence). Do not reintroduce it.
 

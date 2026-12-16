@@ -1,4 +1,4 @@
-package com.example.flutter_app
+package best.karlin.reco
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -19,7 +19,7 @@ import android.os.IBinder
 class RecordingService : Service() {
     companion object {
         const val EXTRA_TITLE = "title"
-        const val ACTION_STOP = "com.example.flutter_app.STOP_RECORDING"
+        const val ACTION_STOP = "best.karlin.reco.STOP_RECORDING"
         private const val CHANNEL_ID = "recording"
         private const val NOTIFICATION_ID = 1
         private const val REQUEST_OPEN = 0

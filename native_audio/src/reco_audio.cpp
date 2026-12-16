@@ -68,7 +68,7 @@ int64_t reco_get_free_bytes(const char *path) {
 // Flutter UI may be gone by then (task swiped away), so this cannot go
 // through Dart. The name is bound to the Kotlin package of the service.
 JNIEXPORT void JNICALL
-Java_com_example_flutter_1app_RecordingService_nativeStopRecording(JNIEnv *, jobject) {
+Java_best_karlin_reco_RecordingService_nativeStopRecording(JNIEnv *, jobject) {
     Engine::instance().stopRecording();
 }
 

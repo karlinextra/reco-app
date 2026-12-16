@@ -58,7 +58,7 @@ by running the app on a device or emulator.
 
 ## Where recordings go
 
-`Android/data/com.example.flutter_app/files/Recordings/REC_0001/` on the
+`Android/data/best.karlin.reco/files/Recordings/REC_0001/` on the
 device's shared storage — reachable over USB. Each take folder holds the WAV
 file(s) and a `take.json` with the name, format and waveform overview.
 

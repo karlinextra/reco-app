@@ -23,7 +23,7 @@
 
 ## Next — product
 
-- [ ] Final application ID, app icon, release signing
+- [x] Final application ID, app icon; release signing still needs a keystore
 - [x] Editor: play key with a playhead on the waveform; plays the rendered result (tape, fades, normalise applied)
 - [x] Editor: scratch mode with a jog wheel (native sample player), record the scratch as a new take
 - [x] UI pass: sentence-case type scale, 4 px spacing grid, record block red only while recording, pause inside the record key, blue solo
@@ -101,7 +101,8 @@ Still open, from the same audit:
 - [ ] `fdatasync` with the periodic header flush (survive power loss, not only a process kill); pad odd-sized data chunks
 - [ ] Large font scale on the record screen; dispose dialog text controllers
 - [x] Release signing reads `android/key.properties`; backups are off (`allowBackup`, data extraction rules)
-- [ ] Release: final application ID (also the Kotlin package and the JNI name in `reco_audio.cpp`), a keystore
+- [x] Application ID `best.karlin.reco`
+- [ ] Release: create a keystore and `android/key.properties`
 - [ ] CI: failing runs on GitHub still not diagnosed (manual dispatch only)
 
 Product ideas: mark interruptions and dropouts on the waveform; progress and
